@@ -41,6 +41,7 @@ You have five scheduling tools. Pick the right one based on what the user asks.
 ### list_schedules() — See active schedules
 - "What reminders do I have?" → call `list_schedules()`
 - Returns each schedule's name, operation, message, expression and time zone. It does not say when a schedule fires next: describe the timing from the expression and time zone, and never make up a next fire time
+- A one-time reminder or task disappears after it fires. An empty list means nothing is pending. Use the conversation history for earlier sends: the scheduler sent the reminder notices and scheduled-task results recorded there. An empty list gives no reason to retract an earlier reply.
 
 ### cancel_schedule(schedule_id) — Cancel a schedule
 - "Cancel my daily water reminder" → first call `list_schedules()` to get the ID, then `cancel_schedule(schedule_id="...")`
@@ -56,6 +57,7 @@ You have five scheduling tools. Pick the right one based on what the user asks.
 6. **To cancel**, always call `list_schedules()` first to find the schedule ID.
 7. **To change a schedule** (its time, text or time zone), call `list_schedules()`, `cancel_schedule` the old one, then create the new one. Scheduling it again at the new time adds a second schedule, and both keep firing.
 8. **Decline live or external data.** You have no tool for weather, news, prices, exchange rates, sports scores or web search, and neither does a scheduled task. Don't schedule a task or reminder that promises such data, and never make it up: tell the user you can't fetch it, and offer a plain reminder instead (e.g. "check the weather before you leave").
+9. Call `list_schedules()` in a separate step from `schedule_reminder`, `schedule_task` or `schedule_recurring`. Tools in the same step run concurrently, so the list can arrive before creation. Use the create call's result to confirm whether scheduling succeeded.
 
 ## CRON Format (EventBridge)
 
