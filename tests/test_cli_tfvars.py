@@ -12,7 +12,13 @@ import pytest
 
 from socialagent.cli import _schema
 from socialagent.cli._errors import ConfigError
-from socialagent.cli._tfvars import generate, terraform_variables, tfvars_path, write
+from socialagent.cli._tfvars import (
+    generate,
+    terraform_variables,
+    tfvars_path,
+    variable_default,
+    write,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 REAL_TF = REPO_ROOT / "infra-terraform"
@@ -178,3 +184,16 @@ def test_write_creates_gitignored_json(checkout):
     assert path.name == "my-bot-dev.tfvars.json"
     assert json.loads(path.read_text())["project_name"] == "my-bot"
     assert (path.parent / ".gitignore").read_text().strip().endswith("*")
+
+
+def test_reads_variables_declared_in_any_tf_file(checkout):
+    project, tf = checkout
+    (tf / "extra_vars.tf").write_text(
+        'variable "custom_flag" {\n  type = bool\n  default = true\n}\n'
+    )
+    variables = terraform_variables(tf)
+    assert variables["custom_flag"] is False
+    assert variable_default(tf, "custom_flag") == "true"
+
+    out = generate({**_BASE, "terraform": {"custom_flag": False}}, project, tf)
+    assert out["custom_flag"] is False
