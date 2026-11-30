@@ -29,7 +29,7 @@ Every message type the WhatsApp Business Platform offers, buildable from a tool 
 | **Reactions**: react to a user message | 2026.11 | ✅ |  | [#122](https://github.com/awslabs/social-messaging-agent-runtime-toolkit/issues/122) | `messages.reaction(message_id, emoji)` |
 | **Mark as read** so the user sees blue ticks when the bot answers | 2026.10 | ✅ |  |  | `send_typing` sends `status: read` with the typing indicator in one SendWhatsAppMessage call on every inbound message; a provider test pins the payload |
 | **Contacts**: send a contact card; receive a shared contact | later | ⬜ |  |  | `messages.contact()`; inbound parsed to name + phones |
-| Video and document persistence: store inbound video/PDF in the media bucket and hand the agent a key, as audio does today | later | ⬜ |  |  | Extend `media/` beyond the transcriber; keys under `media/` already allowed by IAM |
+| Video and document persistence: store inbound video/PDF in the media bucket and hand the agent a key, as audio does today | later | ⬜ |  |  | Extend `media/` beyond the transcriber; the runtime role writes only `voice/` and `images/` and reads `media/inbound/` |
 | **Catalog and commerce**: single-product and multi-product messages, inbound orders | later | ⬜ | Meta catalog; an adopter |  | Needs a Meta catalog; no current adopter |
 | Group messaging | — | ❌ |  |  | The envelope pins `recipient_type` to `individual` on purpose; the Business Platform's group support is limited and off-scope |
 

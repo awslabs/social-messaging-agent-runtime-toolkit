@@ -234,7 +234,7 @@ await notify.send_message(phone, messages.image(url, caption="Your receipt"))
 await notify.send_message(phone, messages.buttons("Pick a slot:", ["Tue 10am", "Wed 2pm"]))
 ```
 
-Inbound voice notes are transcribed automatically — your agent just reads `payload["prompt"]`; images and documents are passed through. For media you've stored in the stack's bucket under `voice/`, `images/` or `media/`, `notify.upload_media(bucket, key)` returns a WhatsApp `media_id` ([Media](docs/media.md#media-stored-in-s3)).
+Inbound voice notes are transcribed automatically — your agent just reads `payload["prompt"]`; images and documents are passed through. For media you've stored in the stack's bucket under `voice/` or `images/`, `notify.upload_media(bucket, key)` returns a WhatsApp `media_id` ([Media](docs/media.md#media-stored-in-s3)).
 
 ---
 

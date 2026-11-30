@@ -461,3 +461,19 @@ def test_config_unknown_subcommand_exits_nonzero(project):
     with pytest.raises(SystemExit) as exc:
         cmd_config(_args("bogus"), _parser())
     assert exc.value.code == 1
+
+
+def test_populate_outputs_keeps_the_recipient_grant_key():
+    """scripts/e2e_test.py mints a grant with the key the stack outputs, read
+    from the outputs the YAML holds."""
+    from socialagent.cli._runner import Result
+
+    key = "arn:aws:kms:us-east-1:123456789012:key/11111111-2222-3333-4444-555555555555"
+
+    def runner(cmd, capture=False):
+        if "output" in cmd:
+            return Result(0, json.dumps({"recipient_grant_key_arn": {"value": key}}))
+        return Result(0)
+
+    config = populate_outputs({}, "infra-terraform", "mybot-dev", runner=runner)
+    assert config["outputs"]["recipient_grant_key_arn"] == key

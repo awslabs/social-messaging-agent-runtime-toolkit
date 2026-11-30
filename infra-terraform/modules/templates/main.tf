@@ -33,6 +33,11 @@ variable "phone_number_id" {
   type    = string
   default = ""
 }
+variable "waba_id" {
+  description = "The WABA of the stack's phone number, as its ARN or its waba-<id> id (the root validates the form). Empty lets the sync manage templates on every WABA of this account in this Region."
+  type        = string
+  default     = ""
+}
 variable "shared_artifacts_bucket" {
   type    = string
   default = ""
@@ -56,6 +61,17 @@ locals {
   template_source_key_prefix       = local.use_shared_artifacts ? "${var.artifacts_key_prefix}/template-sync/" : ""
 }
 data "aws_caller_identity" "current" {}
+
+locals {
+  # Both ids come as an ARN or as "<type>-<id>"; the resource ARN ends in
+  # "<type>/<id>", as in modules/iam, and a test keeps the two copies equal.
+  phone_number_arn = startswith(var.phone_number_id, "arn:") ? var.phone_number_id : "arn:aws:social-messaging:${data.aws_region.current.id}:${data.aws_caller_identity.current.account_id}:phone-number-id/${trimprefix(var.phone_number_id, "phone-number-id-")}"
+  waba_arn = (
+    var.waba_id == "" ? "arn:aws:social-messaging:${data.aws_region.current.id}:${data.aws_caller_identity.current.account_id}:waba/*" :
+    startswith(var.waba_id, "arn:") ? var.waba_id :
+    "arn:aws:social-messaging:${data.aws_region.current.id}:${data.aws_caller_identity.current.account_id}:waba/${trimprefix(var.waba_id, "waba-")}"
+  )
+}
 
 locals {
   # Flatten the force-included trees into one list of {filename, source} pairs so a
@@ -220,16 +236,23 @@ resource "aws_iam_role_policy" "template_sync" {
     Statement = [
       { Sid = "S3Source", Effect = "Allow", Action = ["s3:GetObject", "s3:GetObjectVersion"], Resource = "arn:aws:s3:::${local.effective_template_source_bucket}${local.use_shared_artifacts ? "/${local.template_source_key_prefix}*" : "/*"}" },
       { Sid = "CloudWatchLogs", Effect = "Allow", Action = ["logs:CreateLogStream", "logs:PutLogEvents"], Resource = "${aws_cloudwatch_log_group.template_sync.arn}:*" },
+      # The build runs `templates sync` without --delete-removed, which makes
+      # three calls. EUMTemplateManage lists and creates templates: on the WABA
+      # in whatsapp.waba_id, or on every WABA of this account in this Region
+      # when it is empty. EUMPhoneNumberLookup reads which WABA the stack's
+      # number belongs to, on that number only. Deleting templates is a by-hand
+      # CLI run with the operator's credentials.
       {
-        Sid    = "EUMTemplates"
-        Effect = "Allow"
-        Action = [
-          "social-messaging:CreateWhatsAppMessageTemplate", "social-messaging:UpdateWhatsAppMessageTemplate",
-          "social-messaging:DeleteWhatsAppMessageTemplate", "social-messaging:GetWhatsAppMessageTemplate",
-          "social-messaging:ListWhatsAppMessageTemplates", "social-messaging:ListLinkedWhatsAppBusinessAccounts",
-          "social-messaging:GetLinkedWhatsAppBusinessAccountPhoneNumber",
-        ]
-        Resource = "*"
+        Sid      = "EUMTemplateManage"
+        Effect   = "Allow"
+        Action   = ["social-messaging:ListWhatsAppMessageTemplates", "social-messaging:CreateWhatsAppMessageTemplate"]
+        Resource = local.waba_arn
+      },
+      {
+        Sid      = "EUMPhoneNumberLookup"
+        Effect   = "Allow"
+        Action   = ["social-messaging:GetLinkedWhatsAppBusinessAccountPhoneNumber"]
+        Resource = local.phone_number_arn
       },
     ]
   })
@@ -291,9 +314,11 @@ resource "aws_codebuild_project" "template_sync" {
 # templates file and the SDK the build installs. The phone number and the
 # prefix reach the build only as environment variables, which update the
 # project in place, while the Lambdas send under a new prefix from the same
-# deploy, so each is a trigger of its own. AWS_REGION needs none: a new Region
-# replaces the project, and a replaced project replaces this resource through
-# project_arn.
+# deploy, so each is a trigger of its own. So is any change to the role's
+# policy (whatsapp.waba_id included), so the apply that changes a grant runs
+# the sync under it and fails when the grant does not fit. AWS_REGION needs
+# none: a new Region replaces the project, and a replaced project replaces
+# this resource through project_arn.
 #
 # This waits for the build rather than firing and forgetting. A bare start-build
 # returns as soon as the build is queued, so a sync that fails seconds later still
@@ -306,6 +331,7 @@ resource "null_resource" "trigger_template_sync" {
     project_arn     = aws_codebuild_project.template_sync.arn
     phone_number_id = var.phone_number_id
     template_prefix = var.template_prefix
+    policy_hash     = sha256(aws_iam_role_policy.template_sync.policy)
   }
   provisioner "local-exec" {
     command = <<-EOT
@@ -357,7 +383,7 @@ resource "null_resource" "trigger_template_sync" {
       done
     EOT
   }
-  depends_on = [aws_s3_object.template_source]
+  depends_on = [aws_s3_object.template_source, aws_iam_role_policy.template_sync]
 }
 
 output "codebuild_project_name" { value = aws_codebuild_project.template_sync.id }

@@ -13,7 +13,7 @@ Shape::
     schema_version: 3
     project / environment / region / deployment_type / description / blueprint
     agent:          source_dir, handlers_dir, dockerfile, image_tag, environment
-    whatsapp:       phone_number_id, meta_phone_number_id, templates, template_prefix
+    whatsapp:       phone_number_id, meta_phone_number_id, waba_id, templates, template_prefix
     brand:          name, support_phone, support_email, support_hours, website
     error_messages: throttle, validation, generic, timeout
     features:       state_table, scheduler_lambda
@@ -36,7 +36,7 @@ from socialagent.cli._errors import ENVIRONMENTS
 
 SCHEMA_VERSION = 3
 
-# YAML field (dotted path) -> Terraform variable. 26 first-class fields.
+# YAML field (dotted path) -> Terraform variable. 27 first-class fields.
 FIRST_CLASS: dict[str, str] = {
     "project": "project_name",
     "environment": "environment",
@@ -51,6 +51,7 @@ FIRST_CLASS: dict[str, str] = {
     "agent.environment": "agent_environment_variables",
     "whatsapp.phone_number_id": "phone_number_id",
     "whatsapp.meta_phone_number_id": "meta_phone_number_id",
+    "whatsapp.waba_id": "waba_id",
     "whatsapp.templates": "templates_path",
     "whatsapp.template_prefix": "template_prefix",
     "brand.name": "brand_name",

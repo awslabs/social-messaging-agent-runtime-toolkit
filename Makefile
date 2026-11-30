@@ -158,7 +158,7 @@ tf-validate-roots: ## Validate the three Terraform roots without the mocked plan
 	@# fail without credentials. TF_DATA_DIR points init at a throwaway directory
 	@# per root, so validation never reads or writes the real backend cache and
 	@# works on a fresh checkout with no credentials.
-	TF_DATA_DIR=$(TF_VALIDATE_DIR)/stack terraform -chdir=$(TF_DIR) init -backend=false -input=false >/dev/null
+	TF_DATA_DIR=$(TF_VALIDATE_DIR)/stack terraform -chdir=$(TF_DIR) init -backend=false -input=false -test-directory=tftest >/dev/null
 	TF_DATA_DIR=$(TF_VALIDATE_DIR)/stack terraform -chdir=$(TF_DIR) validate
 	TF_DATA_DIR=$(TF_VALIDATE_DIR)/bootstrap terraform -chdir=$(TF_DIR)/bootstrap init -backend=false -input=false >/dev/null
 	TF_DATA_DIR=$(TF_VALIDATE_DIR)/bootstrap terraform -chdir=$(TF_DIR)/bootstrap validate

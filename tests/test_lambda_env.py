@@ -64,11 +64,11 @@ def test_notification_role_can_upload_media() -> None:
 def test_notification_media_read_excludes_audit_trails() -> None:
     """The media read grant must not ride on s3_bucket_arns: that list also holds
     the audit-trails bucket (CloudTrail and Bedrock invocation logs), which the
-    notification Lambda has no reason to read. It is scoped to the media bucket's
-    three upload roots instead."""
+    notification Lambda has no reason to read. It is scoped to the media roots
+    the runtime writes instead."""
     tf = (LAMBDAS_TF.parent.parent / "iam" / "tool-roles.tf").read_text()
     start = tf.index('Sid    = "MediaUploadSourceRead"')
     statement = tf[tf.rindex("? [{", 0, start) : tf.index("}] : []", start)]
     assert "var.s3_bucket_arns" not in statement
     assert "var.media_bucket_arn" in statement
-    assert '["voice", "images", "media"]' in statement
+    assert "for root in local.agent_media_roots" in statement

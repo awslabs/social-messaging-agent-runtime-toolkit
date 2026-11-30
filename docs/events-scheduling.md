@@ -135,6 +135,16 @@ await scheduler.cancel(sid, phone=phone)
 
 In a tool, take `phone` from `tool_context.invocation_state["phone"]`, never from an argument the model fills in: the scheduler scopes every call to the phone it is given (see [Schedule IDs](#schedule-ids)).
 
+The agent creates a schedule through the notification Lambda. `scheduler.schedule` runs its own checks (the operation, the cron floor, the per-user cap), then asks the Lambda's `schedule` op, which checks the request again (and gives an `invoke_agent` schedule 15 minutes' notice: a one-shot due sooner is refused `too_soon`, and a recurring one starts at least 15 minutes after it is created or updated), builds the whole schedule itself, with the user of the turn's grant as its phone, and creates it with its own role. It refuses a schedule id that belongs to a different user, and any request from a scheduled agent turn, so a scheduled task cannot schedule itself again. A refusal raises `ScheduleRefused`, a `ValueError` whose message carries the Lambda's reason; the cap still raises `ScheduleLimitExceeded` and an operation the stack cannot run `SchedulerUnavailableError`. `list_schedules` and `cancel` call EventBridge Scheduler as before. A custom agent that uses neither `create_session_manager` nor `create_memory_client` calls `socialagent_runtime.record_turn(payload)` once per turn, or the op refuses its schedules. This lives in the vendored `socialagent_runtime/scheduler.py`: a project whose copy still creates schedules itself runs `socialagent runtime update` before it deploys, and `socialagent deploy` and `socialagent dev` print a warning until it does.
+
+When you upgrade a stack, list its schedules once, read-only, with the owner each name encodes and the phone each sends to, and cancel by hand what needs it:
+
+```bash
+AWS_PROFILE=<profile> python scripts/audit_schedules.py --prefix <env>-<project> --region <region>
+```
+
+Each line names a schedule, its owner, its masked phone, and `ok`, `ownerless` (no owner in the name, so no user's list, cancel or cap sees it), `mismatch` (`data.phone` is not the owner) or `unreadable`.
+
 ### Handling Scheduled Events
 
 Each `@app.on_schedule` handler runs the schedules created with its operation name. Give it a name of its own. The scheduler Lambda answers `health_check` and runs `send_text`, `send_template` and `send_message` itself, before it looks up the handlers. A handler under one of those names never runs, and nothing warns.
@@ -188,7 +198,7 @@ The agent-side scheduler reads a schedule's owner from its name, so `list_schedu
 - `operation` must be lowercase letters and underscores, start with a letter, and be at most 32 characters (`reminder`, `invoke_agent`), or `schedule` raises `ValueError`.
 - Outside `socialagent dev`, `schedule` needs a phone. `cancel` always does, and raises `ValueError` without one; a cancel of a schedule the phone does not own is logged and deletes nothing. `list_schedules` returns nothing without a phone.
 
-Each user can hold at most `SOCIALAGENT_MAX_SCHEDULES_PER_USER` schedules (default 10). `schedule` counts the user's schedules before it creates a new one and raises `ScheduleLimitExceeded` at the cap; rescheduling an id the user already holds is allowed, because it creates nothing. If the schedules cannot be listed to count them, `schedule` raises `ScheduleLimitExceeded` too and creates nothing, so an API error cannot let a user past the cap. `socialagent dev` does not apply the cap. This check is in the vendored runtime, so an existing project gets the fail-closed count only once its `socialagent_runtime/` is replaced (`socialagent runtime update`).
+Each user can hold at most `SOCIALAGENT_MAX_SCHEDULES_PER_USER` schedules (default 10). `schedule` counts the user's schedules before it creates a new one and raises `ScheduleLimitExceeded` at the cap; rescheduling an id the user already holds is allowed, because it creates nothing. If the schedules cannot be listed to count them, `schedule` raises `ScheduleLimitExceeded` too and creates nothing, so an API error cannot let a user past the cap. The notification Lambda counts again under a per-user lease: when it cannot list the schedules or take the lease it answers `cap_unavailable`, and a held lease answers `busy`, which `schedule` raises as `ScheduleRefused`. `socialagent dev` does not apply the cap. The runtime's own count reaches an existing project only once its `socialagent_runtime/` is replaced (`socialagent runtime update`); the Lambda's arrives with the deploy.
 
 Handler-side `ctx.schedule` and `ctx.cancel_schedule` run in your own code, outside the agent turn, and check none of this. Use an owned id there too if the agent's tools should see the schedule.
 
@@ -228,7 +238,7 @@ sid = await scheduler.schedule(
 await scheduler.cancel(sid, phone=phone)
 ```
 
-Recurring schedules use `ActionAfterCompletion=NONE` — they persist until explicitly cancelled. A recurring expression must fire no more often than every 15 minutes; a tighter minute field raises `ValueError`, for example `*/5` or EventBridge's start/step form `0/5`, which fires every 5 minutes from :00 through :59. `0/15` and `10/20` pass. This check, the `timezone` parameter below and the timing in auto-generated ids live in the vendored `socialagent_runtime/scheduler.py`, so a project scaffolded earlier gets them only once its copy is replaced and redeployed, as [Schedule IDs](#schedule-ids) describes; until then its `scheduler.schedule` takes no `timezone`.
+Recurring schedules use `ActionAfterCompletion=NONE` — they persist until explicitly cancelled. A recurring expression must fire no more often than every 15 minutes; a tighter minute field raises `ValueError`, for example `*/5` or EventBridge's start/step form `0/5`, which fires every 5 minutes from :00 through :59. `0/15` and `10/20` pass. This check, the `timezone` parameter below and the timing in auto-generated ids live in the vendored `socialagent_runtime/scheduler.py`, so a project scaffolded earlier gets them only once its copy is replaced and redeployed, as [Schedule IDs](#schedule-ids) describes; until then its `scheduler.schedule` takes no `timezone`. The notification Lambda gives an agent turn 15 minutes' notice and knows which operations start one only by name (`AGENT_TURN_OPERATIONS`), so a handler of your own that calls `invoke_runtime` gets that notice only if it is registered as `invoke_agent`.
 
 A cron is read in UTC unless you pass `timezone`, an IANA name such as `America/Mexico_City` that is sent as EventBridge's `ScheduleExpressionTimezone`. Write the cron in that zone's local time and it keeps the local hour when the zone's UTC offset changes for daylight saving:
 

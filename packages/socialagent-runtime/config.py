@@ -83,6 +83,8 @@ class AgentConfig:
                 os.environ.get("SCHEDULER_LAMBDA_ARN")
                 or os.environ.get("NOTIFICATION_LAMBDA_ARN", "")
             ),
+            # No longer used: the notification Lambda creates schedules with
+            # its own role. Kept readable so a stack that still sets it loads.
             scheduler_role_arn=os.environ.get("SCHEDULER_ROLE_ARN", ""),
             scheduler_prefix=os.environ.get("SCHEDULER_PREFIX", ""),
             state_table_name=os.environ.get("STATE_TABLE_NAME", ""),
@@ -119,7 +121,6 @@ class AgentConfig:
                 for name, val in [
                     ("NOTIFICATION_LAMBDA_ARN", cfg.notification_lambda_arn),
                     ("SCHEDULER_PREFIX", cfg.scheduler_prefix),
-                    ("SCHEDULER_ROLE_ARN", cfg.scheduler_role_arn),
                     ("MEDIA_BUCKET", cfg.media_bucket),
                 ]
                 if not val
