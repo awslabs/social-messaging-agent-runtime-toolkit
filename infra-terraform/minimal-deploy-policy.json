@@ -5,7 +5,7 @@
       "Sid": "IAMRolesAndPolicies",
       "Effect": "Allow",
       "Action": [
-        "iam:CreateRole", "iam:DeleteRole", "iam:GetRole", "iam:PassRole", "iam:TagRole",
+        "iam:CreateRole", "iam:DeleteRole", "iam:GetRole", "iam:PassRole", "iam:TagRole", "iam:UntagRole",
         "iam:PutRolePolicy", "iam:DeleteRolePolicy", "iam:GetRolePolicy",
         "iam:AttachRolePolicy", "iam:DetachRolePolicy", "iam:ListAttachedRolePolicies",
         "iam:ListRolePolicies", "iam:ListInstanceProfilesForRole"
@@ -20,7 +20,7 @@
         "lambda:UpdateFunctionCode", "lambda:UpdateFunctionConfiguration",
         "lambda:AddPermission", "lambda:RemovePermission", "lambda:GetPolicy",
         "lambda:PublishLayerVersion", "lambda:DeleteLayerVersion", "lambda:GetLayerVersion",
-        "lambda:TagResource", "lambda:ListTags"
+        "lambda:TagResource", "lambda:UntagResource", "lambda:ListTags"
       ],
       "Resource": "*"
     },
@@ -60,7 +60,7 @@
       "Effect": "Allow",
       "Action": [
         "sns:CreateTopic", "sns:DeleteTopic", "sns:GetTopicAttributes", "sns:SetTopicAttributes",
-        "sns:Subscribe", "sns:Unsubscribe", "sns:TagResource"
+        "sns:Subscribe", "sns:Unsubscribe", "sns:TagResource", "sns:UntagResource"
       ],
       "Resource": "*"
     },
@@ -68,7 +68,7 @@
       "Sid": "SQS",
       "Effect": "Allow",
       "Action": [
-        "sqs:CreateQueue", "sqs:DeleteQueue", "sqs:GetQueueAttributes", "sqs:SetQueueAttributes", "sqs:TagQueue"
+        "sqs:CreateQueue", "sqs:DeleteQueue", "sqs:GetQueueAttributes", "sqs:SetQueueAttributes", "sqs:TagQueue", "sqs:UntagQueue"
       ],
       "Resource": "*"
     },
@@ -77,7 +77,7 @@
       "Effect": "Allow",
       "Action": [
         "dynamodb:CreateTable", "dynamodb:DeleteTable", "dynamodb:DescribeTable",
-        "dynamodb:UpdateTimeToLive", "dynamodb:DescribeTimeToLive", "dynamodb:TagResource"
+        "dynamodb:UpdateTimeToLive", "dynamodb:DescribeTimeToLive", "dynamodb:TagResource", "dynamodb:UntagResource"
       ],
       "Resource": "*"
     },
@@ -88,7 +88,7 @@
         "bedrock-agentcore:CreateAgentRuntime", "bedrock-agentcore:DeleteAgentRuntime",
         "bedrock-agentcore:GetAgentRuntime", "bedrock-agentcore:UpdateAgentRuntime",
         "bedrock-agentcore:CreateMemory", "bedrock-agentcore:DeleteMemory",
-        "bedrock-agentcore:GetMemory", "bedrock-agentcore:TagResource"
+        "bedrock-agentcore:GetMemory", "bedrock-agentcore:TagResource", "bedrock-agentcore:UntagResource"
       ],
       "Resource": "*"
     },
@@ -118,7 +118,7 @@
       "Effect": "Allow",
       "Action": [
         "logs:CreateLogGroup", "logs:DeleteLogGroup", "logs:DescribeLogGroups",
-        "logs:PutRetentionPolicy", "logs:TagResource",
+        "logs:PutRetentionPolicy", "logs:TagResource", "logs:UntagResource",
         "logs:PutResourcePolicy", "logs:DeleteResourcePolicy", "logs:DescribeResourcePolicies",
         "logs:PutDataProtectionPolicy", "logs:GetDataProtectionPolicy", "logs:DeleteDataProtectionPolicy",
         "cloudwatch:PutMetricAlarm", "cloudwatch:DeleteAlarms", "cloudwatch:DescribeAlarms",
@@ -149,7 +149,7 @@
       "Action": [
         "kms:CreateKey", "kms:CreateAlias", "kms:DeleteAlias",
         "kms:DescribeKey", "kms:GetKeyPolicy", "kms:PutKeyPolicy",
-        "kms:EnableKeyRotation", "kms:ScheduleKeyDeletion", "kms:TagResource"
+        "kms:EnableKeyRotation", "kms:ScheduleKeyDeletion", "kms:TagResource", "kms:UntagResource"
       ],
       "Resource": "*"
     },
@@ -159,7 +159,7 @@
       "Action": [
         "secretsmanager:CreateSecret", "secretsmanager:DeleteSecret",
         "secretsmanager:DescribeSecret", "secretsmanager:PutSecretValue",
-        "secretsmanager:GetSecretValue", "secretsmanager:TagResource"
+        "secretsmanager:GetSecretValue", "secretsmanager:TagResource", "secretsmanager:UntagResource"
       ],
       "Resource": "*"
     },
@@ -169,7 +169,7 @@
       "Action": [
         "bedrock:CreateGuardrail", "bedrock:DeleteGuardrail",
         "bedrock:GetGuardrail", "bedrock:UpdateGuardrail",
-        "bedrock:CreateGuardrailVersion", "bedrock:TagResource",
+        "bedrock:CreateGuardrailVersion", "bedrock:TagResource", "bedrock:UntagResource",
         "bedrock:PutModelInvocationLoggingConfiguration", "bedrock:GetModelInvocationLoggingConfiguration"
       ],
       "Resource": "*"
@@ -180,7 +180,7 @@
       "Action": [
         "cloudtrail:CreateTrail", "cloudtrail:DeleteTrail",
         "cloudtrail:GetTrail", "cloudtrail:PutEventSelectors",
-        "cloudtrail:GetEventSelectors", "cloudtrail:AddTags"
+        "cloudtrail:GetEventSelectors", "cloudtrail:AddTags", "cloudtrail:RemoveTags"
       ],
       "Resource": "*"
     },

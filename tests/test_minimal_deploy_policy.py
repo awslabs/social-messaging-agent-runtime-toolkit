@@ -200,3 +200,97 @@ def test_deployer_can_protect_and_expire_the_runtime_log_group() -> None:
         if _matches_action(pattern, action)
     }
     assert granted == needed, f"not granted: {sorted(needed - granted)}"
+
+
+# A tag action and the action that undoes it. The provider's ``default_tags``
+# applies ``local.common_tags`` and ``var.tags`` to every resource, so after a
+# key is removed the next apply calls the untag API on each one (#244). The
+# pairing is not a prefix swap: ``TagQueue`` goes with ``UntagQueue`` and
+# CloudTrail's ``AddTags`` with ``RemoveTags``.
+_UNTAG_FOR_TAG = {
+    "iam:TagRole": "iam:UntagRole",
+    "lambda:TagResource": "lambda:UntagResource",
+    "sns:TagResource": "sns:UntagResource",
+    "sqs:TagQueue": "sqs:UntagQueue",
+    "dynamodb:TagResource": "dynamodb:UntagResource",
+    "bedrock-agentcore:TagResource": "bedrock-agentcore:UntagResource",
+    "logs:TagResource": "logs:UntagResource",
+    "kms:TagResource": "kms:UntagResource",
+    "secretsmanager:TagResource": "secretsmanager:UntagResource",
+    "bedrock:TagResource": "bedrock:UntagResource",
+    "cloudtrail:AddTags": "cloudtrail:RemoveTags",
+    "ssm:AddTagsToResource": "ssm:RemoveTagsFromResource",
+}
+
+
+def _granted(statement: dict) -> set[str]:
+    return set(_as_list(statement.get("Action", [])))
+
+
+def _allow_statements() -> list[dict]:
+    policy = json.loads(_POLICY_PATH.read_text())
+    return [s for s in policy["Statement"] if s.get("Effect") == "Allow"]
+
+
+def test_every_tag_action_has_its_untag_pair_on_the_same_resources() -> None:
+    """Each tag action is granted beside the action that undoes it.
+
+    Read from the policy, so a tag action added to a statement later fails
+    here until its pair is added to the same statement: the untag must reach
+    the same resources the tag does, so it cannot live in another one."""
+    missing: dict[str, list[str]] = {}
+    for statement in _allow_statements():
+        granted = _granted(statement)
+        unpaired = [
+            f"{tag} without {_UNTAG_FOR_TAG[tag]}"
+            for tag in sorted(granted & set(_UNTAG_FOR_TAG))
+            if _UNTAG_FOR_TAG[tag] not in granted
+        ]
+        if unpaired:
+            missing[statement.get("Sid", "")] = unpaired
+    assert not missing, f"tag actions with no untag pair: {missing}"
+
+
+def test_the_pairing_table_covers_every_tag_action_in_the_policy() -> None:
+    """A tag action the table does not know cannot be checked for its pair.
+
+    Fails when a tag action appears in the policy that ``_UNTAG_FOR_TAG`` has
+    no entry for, so the table is extended rather than silently skipped."""
+    unknown = sorted(
+        {
+            action
+            for statement in _allow_statements()
+            for action in _granted(statement)
+            if _is_tag_action(action)
+        }
+        - set(_UNTAG_FOR_TAG)
+    )
+    assert not unknown, f"tag actions missing from _UNTAG_FOR_TAG: {unknown}"
+
+
+def _is_tag_action(action: str) -> bool:
+    """Whether an action's verb tags a resource: ``TagRole``, ``TagQueue``,
+    ``TagResource``, ``AddTags`` or ``AddTagsToResource``."""
+    verb = action.rsplit(":", 1)[-1].lower()
+    return verb.startswith("tag") or verb.startswith("addtags")
+
+
+def _iam_policy_size(policy: dict) -> int:
+    """The size IAM counts: the document without white space."""
+    return len(json.dumps(policy, separators=(",", ":"), ensure_ascii=False))
+
+
+@pytest.mark.xfail(
+    _iam_policy_size(json.loads(_POLICY_PATH.read_text())) > 6144,
+    strict=True,
+    reason=(
+        "minimal-deploy-policy.json is over IAM's 6,144-character limit for a "
+        "managed policy and cannot be attached as one document. It was already "
+        "6,196 before #244's untag actions; the split into two documents is "
+        "#245. The split makes this pass and strict mode then fails the run, "
+        "so the marker is removed with it."
+    ),
+)
+def test_the_policy_fits_one_managed_policy() -> None:
+    """Pinned per tests/test_cli_e2e.py: a known defect is an xfail until fixed."""
+    assert _iam_policy_size(json.loads(_POLICY_PATH.read_text())) <= 6144
