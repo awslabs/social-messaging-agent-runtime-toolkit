@@ -10,19 +10,16 @@
         "iam:AttachRolePolicy", "iam:DetachRolePolicy", "iam:ListAttachedRolePolicies",
         "iam:ListRolePolicies", "iam:ListInstanceProfilesForRole"
       ],
-      "Resource": "arn:aws:iam::*:role/*socialagent*"
+      "Resource": "arn:<partition>:iam::<account-id>:role/<environment>-<project-name>-*"
     },
     {
-      "Sid": "Lambda",
+      "Sid": "AgentCoreStackDenies",
       "Effect": "Allow",
       "Action": [
-        "lambda:CreateFunction", "lambda:DeleteFunction", "lambda:GetFunction",
-        "lambda:UpdateFunctionCode", "lambda:UpdateFunctionConfiguration",
-        "lambda:AddPermission", "lambda:RemovePermission", "lambda:GetPolicy",
-        "lambda:PublishLayerVersion", "lambda:DeleteLayerVersion", "lambda:GetLayerVersion",
-        "lambda:TagResource", "lambda:UntagResource", "lambda:ListTags"
+        "iam:CreatePolicy", "iam:GetPolicy", "iam:GetPolicyVersion", "iam:ListPolicyVersions",
+        "iam:CreatePolicyVersion", "iam:DeletePolicyVersion", "iam:DeletePolicy", "iam:TagPolicy", "iam:UntagPolicy"
       ],
-      "Resource": "*"
+      "Resource": "arn:<partition>:iam::<account-id>:policy/<environment>-<project-name>-agentcore-stack-denies"
     },
     {
       "Sid": "WebhookEventInvokeConfig",
@@ -43,6 +40,14 @@
       "Resource": "arn:<partition>:lambda:<region>:<account-id>:function:<environment>-<project-name>-scheduler"
     },
     {
+      "Sid": "NotificationRuntimeAlias",
+      "Effect": "Allow",
+      "Action": [
+        "lambda:CreateAlias", "lambda:GetAlias", "lambda:UpdateAlias", "lambda:DeleteAlias"
+      ],
+      "Resource": "arn:<partition>:lambda:<region>:<account-id>:function:<environment>-<project-name>-notification"
+    },
+    {
       "Sid": "S3",
       "Effect": "Allow",
       "Action": [
@@ -53,57 +58,7 @@
         "s3:PutObject", "s3:GetObject", "s3:DeleteObject",
         "s3:GetBucketAcl", "s3:GetBucketLocation", "s3:ListBucket"
       ],
-      "Resource": "arn:aws:s3:::*socialagent*"
-    },
-    {
-      "Sid": "SNS",
-      "Effect": "Allow",
-      "Action": [
-        "sns:CreateTopic", "sns:DeleteTopic", "sns:GetTopicAttributes", "sns:SetTopicAttributes",
-        "sns:Subscribe", "sns:Unsubscribe", "sns:TagResource", "sns:UntagResource"
-      ],
-      "Resource": "*"
-    },
-    {
-      "Sid": "SQS",
-      "Effect": "Allow",
-      "Action": [
-        "sqs:CreateQueue", "sqs:DeleteQueue", "sqs:GetQueueAttributes", "sqs:SetQueueAttributes", "sqs:TagQueue", "sqs:UntagQueue"
-      ],
-      "Resource": "*"
-    },
-    {
-      "Sid": "DynamoDB",
-      "Effect": "Allow",
-      "Action": [
-        "dynamodb:CreateTable", "dynamodb:DeleteTable", "dynamodb:DescribeTable",
-        "dynamodb:UpdateTimeToLive", "dynamodb:DescribeTimeToLive", "dynamodb:TagResource", "dynamodb:UntagResource"
-      ],
-      "Resource": "*"
-    },
-    {
-      "Sid": "AgentCore",
-      "Effect": "Allow",
-      "Action": [
-        "bedrock-agentcore:CreateAgentRuntime", "bedrock-agentcore:DeleteAgentRuntime",
-        "bedrock-agentcore:GetAgentRuntime", "bedrock-agentcore:UpdateAgentRuntime",
-        "bedrock-agentcore:CreateMemory", "bedrock-agentcore:DeleteMemory",
-        "bedrock-agentcore:GetMemory", "bedrock-agentcore:TagResource", "bedrock-agentcore:UntagResource"
-      ],
-      "Resource": "*"
-    },
-    {
-      "Sid": "ECR",
-      "Effect": "Allow",
-      "Action": [
-        "ecr:CreateRepository", "ecr:DeleteRepository", "ecr:DescribeRepositories",
-        "ecr:SetRepositoryPolicy", "ecr:GetRepositoryPolicy", "ecr:DeleteRepositoryPolicy",
-        "ecr:PutLifecyclePolicy", "ecr:GetLifecyclePolicy",
-        "ecr:GetAuthorizationToken", "ecr:BatchGetImage", "ecr:PutImage",
-        "ecr:InitiateLayerUpload", "ecr:UploadLayerPart", "ecr:CompleteLayerUpload",
-        "ecr:BatchCheckLayerAvailability", "ecr:GetDownloadUrlForLayer"
-      ],
-      "Resource": "*"
+      "Resource": "arn:<partition>:s3:::<environment>-<project-name>-*"
     },
     {
       "Sid": "APIGateway",
@@ -112,85 +67,6 @@
         "apigateway:POST", "apigateway:GET", "apigateway:PUT", "apigateway:DELETE", "apigateway:PATCH"
       ],
       "Resource": "arn:aws:apigateway:*::*"
-    },
-    {
-      "Sid": "CloudWatch",
-      "Effect": "Allow",
-      "Action": [
-        "logs:CreateLogGroup", "logs:DeleteLogGroup", "logs:DescribeLogGroups",
-        "logs:PutRetentionPolicy", "logs:TagResource", "logs:UntagResource",
-        "logs:PutResourcePolicy", "logs:DeleteResourcePolicy", "logs:DescribeResourcePolicies",
-        "logs:PutDataProtectionPolicy", "logs:GetDataProtectionPolicy", "logs:DeleteDataProtectionPolicy",
-        "cloudwatch:PutMetricAlarm", "cloudwatch:DeleteAlarms", "cloudwatch:DescribeAlarms",
-        "cloudwatch:PutDashboard", "cloudwatch:DeleteDashboards", "cloudwatch:GetDashboard"
-      ],
-      "Resource": "*"
-    },
-    {
-      "Sid": "CodeBuild",
-      "Effect": "Allow",
-      "Action": [
-        "codebuild:CreateProject", "codebuild:DeleteProject", "codebuild:UpdateProject",
-        "codebuild:BatchGetProjects", "codebuild:StartBuild", "codebuild:BatchGetBuilds"
-      ],
-      "Resource": "*"
-    },
-    {
-      "Sid": "EventBridgeScheduler",
-      "Effect": "Allow",
-      "Action": [
-        "scheduler:CreateScheduleGroup", "scheduler:DeleteScheduleGroup", "scheduler:GetScheduleGroup"
-      ],
-      "Resource": "*"
-    },
-    {
-      "Sid": "KMS",
-      "Effect": "Allow",
-      "Action": [
-        "kms:CreateKey", "kms:CreateAlias", "kms:DeleteAlias",
-        "kms:DescribeKey", "kms:GetKeyPolicy", "kms:PutKeyPolicy",
-        "kms:EnableKeyRotation", "kms:ScheduleKeyDeletion", "kms:TagResource", "kms:UntagResource"
-      ],
-      "Resource": "*"
-    },
-    {
-      "Sid": "SecretsManager",
-      "Effect": "Allow",
-      "Action": [
-        "secretsmanager:CreateSecret", "secretsmanager:DeleteSecret",
-        "secretsmanager:DescribeSecret", "secretsmanager:PutSecretValue",
-        "secretsmanager:GetSecretValue", "secretsmanager:TagResource", "secretsmanager:UntagResource"
-      ],
-      "Resource": "*"
-    },
-    {
-      "Sid": "Bedrock",
-      "Effect": "Allow",
-      "Action": [
-        "bedrock:CreateGuardrail", "bedrock:DeleteGuardrail",
-        "bedrock:GetGuardrail", "bedrock:UpdateGuardrail",
-        "bedrock:CreateGuardrailVersion", "bedrock:TagResource", "bedrock:UntagResource",
-        "bedrock:PutModelInvocationLoggingConfiguration", "bedrock:GetModelInvocationLoggingConfiguration"
-      ],
-      "Resource": "*"
-    },
-    {
-      "Sid": "CloudTrail",
-      "Effect": "Allow",
-      "Action": [
-        "cloudtrail:CreateTrail", "cloudtrail:DeleteTrail",
-        "cloudtrail:GetTrail", "cloudtrail:PutEventSelectors",
-        "cloudtrail:GetEventSelectors", "cloudtrail:AddTags", "cloudtrail:RemoveTags"
-      ],
-      "Resource": "*"
-    },
-    {
-      "Sid": "XRay",
-      "Effect": "Allow",
-      "Action": [
-        "xray:UpdateTraceSegmentDestination", "xray:GetTraceSegmentDestination"
-      ],
-      "Resource": "*"
     },
     {
       "Sid": "DeploymentMetricsStack",
@@ -214,9 +90,54 @@
       "Resource": "arn:aws:ssm:*:*:parameter/*/deployment-metrics/tracking-code"
     },
     {
-      "Sid": "STS",
+      "Sid": "AnyResource",
       "Effect": "Allow",
-      "Action": ["sts:GetCallerIdentity"],
+      "Action": [
+        "lambda:CreateFunction", "lambda:DeleteFunction", "lambda:GetFunction",
+        "lambda:UpdateFunctionCode", "lambda:UpdateFunctionConfiguration",
+        "lambda:AddPermission", "lambda:RemovePermission", "lambda:GetPolicy",
+        "lambda:PublishLayerVersion", "lambda:DeleteLayerVersion", "lambda:GetLayerVersion",
+        "lambda:TagResource", "lambda:UntagResource", "lambda:ListTags",
+        "sns:CreateTopic", "sns:DeleteTopic", "sns:GetTopicAttributes", "sns:SetTopicAttributes",
+        "sns:Subscribe", "sns:Unsubscribe", "sns:TagResource", "sns:UntagResource",
+        "sqs:CreateQueue", "sqs:DeleteQueue", "sqs:GetQueueAttributes", "sqs:SetQueueAttributes", "sqs:TagQueue", "sqs:UntagQueue",
+        "dynamodb:CreateTable", "dynamodb:DeleteTable", "dynamodb:DescribeTable",
+        "dynamodb:UpdateTimeToLive", "dynamodb:DescribeTimeToLive", "dynamodb:TagResource", "dynamodb:UntagResource",
+        "bedrock-agentcore:CreateAgentRuntime", "bedrock-agentcore:DeleteAgentRuntime",
+        "bedrock-agentcore:GetAgentRuntime", "bedrock-agentcore:UpdateAgentRuntime",
+        "bedrock-agentcore:CreateMemory", "bedrock-agentcore:DeleteMemory",
+        "bedrock-agentcore:GetMemory", "bedrock-agentcore:TagResource", "bedrock-agentcore:UntagResource",
+        "ecr:CreateRepository", "ecr:DeleteRepository", "ecr:DescribeRepositories",
+        "ecr:SetRepositoryPolicy", "ecr:GetRepositoryPolicy", "ecr:DeleteRepositoryPolicy",
+        "ecr:PutLifecyclePolicy", "ecr:GetLifecyclePolicy",
+        "ecr:GetAuthorizationToken", "ecr:BatchGetImage", "ecr:PutImage",
+        "ecr:InitiateLayerUpload", "ecr:UploadLayerPart", "ecr:CompleteLayerUpload",
+        "ecr:BatchCheckLayerAvailability", "ecr:GetDownloadUrlForLayer",
+        "logs:CreateLogGroup", "logs:DeleteLogGroup", "logs:DescribeLogGroups",
+        "logs:PutRetentionPolicy", "logs:TagResource", "logs:UntagResource", "logs:ListTagsForResource",
+        "logs:PutResourcePolicy", "logs:DeleteResourcePolicy", "logs:DescribeResourcePolicies",
+        "logs:PutDataProtectionPolicy", "logs:GetDataProtectionPolicy", "logs:DeleteDataProtectionPolicy",
+        "cloudwatch:PutMetricAlarm", "cloudwatch:DeleteAlarms", "cloudwatch:DescribeAlarms",
+        "cloudwatch:PutDashboard", "cloudwatch:DeleteDashboards", "cloudwatch:GetDashboard",
+        "codebuild:CreateProject", "codebuild:DeleteProject", "codebuild:UpdateProject",
+        "codebuild:BatchGetProjects", "codebuild:StartBuild", "codebuild:BatchGetBuilds",
+        "scheduler:CreateScheduleGroup", "scheduler:DeleteScheduleGroup", "scheduler:GetScheduleGroup",
+        "kms:CreateKey", "kms:DescribeKey", "kms:GetKeyPolicy", "kms:PutKeyPolicy", "kms:UpdateKeyDescription",
+        "kms:EnableKeyRotation", "kms:GetKeyRotationStatus", "kms:ScheduleKeyDeletion",
+        "kms:TagResource", "kms:UntagResource", "kms:ListResourceTags",
+        "secretsmanager:CreateSecret", "secretsmanager:DeleteSecret",
+        "secretsmanager:DescribeSecret", "secretsmanager:PutSecretValue",
+        "secretsmanager:GetSecretValue", "secretsmanager:TagResource", "secretsmanager:UntagResource",
+        "bedrock:CreateGuardrail", "bedrock:DeleteGuardrail",
+        "bedrock:GetGuardrail", "bedrock:UpdateGuardrail",
+        "bedrock:CreateGuardrailVersion", "bedrock:TagResource", "bedrock:UntagResource",
+        "bedrock:PutModelInvocationLoggingConfiguration", "bedrock:GetModelInvocationLoggingConfiguration",
+        "cloudtrail:CreateTrail", "cloudtrail:DeleteTrail",
+        "cloudtrail:GetTrail", "cloudtrail:PutEventSelectors",
+        "cloudtrail:GetEventSelectors", "cloudtrail:AddTags", "cloudtrail:RemoveTags",
+        "xray:UpdateTraceSegmentDestination", "xray:GetTraceSegmentDestination",
+        "sts:GetCallerIdentity"
+      ],
       "Resource": "*"
     }
   ]

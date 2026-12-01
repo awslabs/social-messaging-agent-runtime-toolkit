@@ -202,11 +202,6 @@ export interface TemplateDetail {
   components: { type: string; text: string; variables?: { position: number; name: string }[] }[];
 }
 
-/** Config update payload for Lambda env vars. */
-export interface ConfigUpdate {
-  environmentVariables: Record<string, string>;
-}
-
 /** Lambda error log entry. */
 export interface LambdaError {
   lambda: string;

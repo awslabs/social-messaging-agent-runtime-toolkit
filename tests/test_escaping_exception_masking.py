@@ -139,6 +139,35 @@ def test_the_notification_lambda_raises_the_send_error_masked():
     assert str(raised.value) == "recipient +...0100 unknown"
 
 
+class _QualifiedContext:
+    """A context whose invoked ARN names a qualifier: 8 fields, the last one
+    the alias the agent runtime invokes."""
+
+    invoked_function_arn = (
+        "arn:aws:lambda:us-east-1:123456789012:function:dev-bot-notification:runtime"
+    )
+
+    def get_remaining_time_in_millis(self) -> int:
+        return 60_000
+
+
+def test_the_notification_lambda_raises_an_alias_call_error_masked():
+    """A call through a qualifier takes sync_handler's other branch, the
+    runtime's own calls; an upload that fails there, whose error the runtime
+    reads, escapes masked too."""
+    assert len(_QualifiedContext.invoked_function_arn.split(":")) == 8
+    provider = MagicMock()
+    provider.upload_media_from_s3 = AsyncMock(
+        side_effect=RuntimeError(f"upload for {PHONE} failed")
+    )
+    handler = make_notification_handler(provider, MagicMock())
+    event = {"operation": "upload_media", "data": {"bucket": "b", "key": "voice/a.mp3"}}
+    with pytest.raises(RuntimeError) as raised:
+        handler(event, _QualifiedContext())
+    provider.upload_media_from_s3.assert_awaited_once_with("b", "voice/a.mp3")
+    assert str(raised.value) == "upload for +...0100 failed"
+
+
 def test_the_event_lambda_raises_a_handler_error_masked():
     async def on_event(_event: dict, _ctx) -> None:
         raise RuntimeError(f"no booking for {PHONE}")

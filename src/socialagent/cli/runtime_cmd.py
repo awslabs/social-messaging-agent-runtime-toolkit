@@ -222,6 +222,18 @@ def vendor_runtime(project_dir: Path) -> Path:
 @dataclass(frozen=True)
 class RuntimeStatus:
     status: str
+    # The copy's scheduler.py creates schedules itself, which a stack that
+    # creates them in the notification Lambda refuses, as it refuses that
+    # copy's direct sends.
+    creates_schedules_itself: bool = False
+
+
+def _creates_schedules_itself(target: Path) -> bool:
+    scheduler = target / "scheduler.py"
+    try:
+        return "create_schedule(" in scheduler.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return False
 
 
 def check(project_dir: Path) -> RuntimeStatus:
@@ -238,13 +250,26 @@ def check(project_dir: Path) -> RuntimeStatus:
     actual = content_hash(target)
     if actual == content_hash(socialagent_runtime_dir()):
         return RuntimeStatus(CURRENT)
+    old_scheduler = _creates_schedules_itself(target)
     if actual in lineage_hashes():
-        return RuntimeStatus(OUTDATED)
-    return RuntimeStatus(UNKNOWN)
+        return RuntimeStatus(OUTDATED, old_scheduler)
+    return RuntimeStatus(UNKNOWN, old_scheduler)
 
 
 def describe(result: RuntimeStatus) -> str:
     """One line a person can act on."""
+    message = _describe_status(result)
+    if result.creates_schedules_itself:
+        message += (
+            " This copy predates schedules and direct sends through the "
+            "notification Lambda, so a stack deployed from this CLI refuses its "
+            "scheduler.schedule calls and its immediate sends; run `socialagent "
+            "runtime update` before deploying."
+        )
+    return message
+
+
+def _describe_status(result: RuntimeStatus) -> str:
     if result.status == CURRENT:
         return "socialagent_runtime/ matches the runtime this CLI ships."
     if result.status == OUTDATED:

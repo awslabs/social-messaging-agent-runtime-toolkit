@@ -9,16 +9,22 @@ Two modes of operation:
 - Inside outbound_context(): messages are queued and returned to the webhook,
   which sends them after the agent turn completes. The webhook delivers every
   queued message to the conversation's sender and ignores log_to_memory /
-  memory_text, so neither a cross-phone recipient nor a memory write is
+  memory_text, so neither a different recipient nor a memory write is
   available on this path. The framework's session manager records the tool
   exchange (e.g. AgentCoreMemorySessionManager for Strands), but
   create_session_manager strips past toolUse/toolResult blocks when a session
-  is restored, so only the agent's reply text persists across turns. To reach
-  another phone from a tool, pass immediate=True, which sends now to the phone
-  given (never take it from model input) and cannot be combined with
+  is restored, so only the agent's reply text persists across turns. To send
+  mid-tool, pass immediate=True, which sends now and cannot be combined with
   log_to_memory.
 - Outside outbound_context(): messages are sent immediately via the notification
   Lambda. Pass log_to_memory=True to write the message to AgentCore Memory.
+
+Every send to the notification Lambda carries the turn's grant (record_turn),
+and the Lambda's runtime alias sends only to the phone that grant names. A
+grant names the user of its turn and stays valid for 15 minutes, so agent code
+sends only to the users whose grants it holds, and code that keeps grants can
+send to those users until each expires. A message for a different phone comes
+from an event or scheduler handler.
 
 Memory write rules (out-of-band sends only):
 - send_text:     logged text = the message text itself
@@ -52,6 +58,45 @@ logger = logging.getLogger(__name__)
 _queue: contextvars.ContextVar[list[dict] | None] = contextvars.ContextVar(
     "socialagent_outbound", default=None
 )
+
+# The recipient grant of the agent turn being run, recorded from its payload by
+# record_turn. A ContextVar, like _queue: Strands runs the agent under
+# copy_context() and sync tools through asyncio.to_thread, so a tool sees the
+# turn's value. Opaque here: the runtime carries it, the Lambdas check it.
+_turn_grant: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "socialagent_turn_grant", default=None
+)
+
+
+def record_turn(payload: dict) -> None:
+    """Record the turn's recipient grant from its SMART *payload*.
+
+    create_session_manager and create_memory_client call this; an agent that
+    uses neither calls it once per turn, or its direct sends are refused. A
+    payload without a grant clears the last one, so a turn never sends with an
+    earlier turn's grant.
+    """
+    grant = (payload.get("socialagent") or {}).get("grant")
+    _turn_grant.set(grant if isinstance(grant, str) else None)
+
+
+def _invoke_notification(
+    payload: dict, invocation_type: str, *, with_grant: bool = True
+):
+    """Call the notification Lambda with *payload*, plus the turn's grant.
+
+    Every send that names a recipient goes through here, so each carries the
+    grant the Lambda checks. upload_media names none and passes
+    ``with_grant=False``.
+    """
+    grant = _turn_grant.get() if with_grant else None
+    body = {**payload, "grant": grant} if grant else payload
+    return _lambda_client().invoke(
+        FunctionName=config.notification_lambda_arn,
+        InvocationType=invocation_type,
+        Payload=json.dumps(body).encode(),
+    )
+
 
 # Shared cross-process dev inbox — JSON file in a per-user, owner-only directory
 # under the temp dir, so dev conversation content is not readable by other
@@ -206,12 +251,7 @@ async def send_template(
         },
     }
     try:
-        await asyncio.to_thread(
-            _lambda_client().invoke,
-            FunctionName=config.notification_lambda_arn,
-            InvocationType="Event",
-            Payload=json.dumps(payload).encode(),
-        )
+        await asyncio.to_thread(_invoke_notification, payload, "Event")
     except Exception:  # noqa: BLE001 — immediate UX sends are non-fatal
         if not immediate:
             raise
@@ -308,12 +348,7 @@ async def send_message(
         },
     }
     try:
-        await asyncio.to_thread(
-            _lambda_client().invoke,
-            FunctionName=config.notification_lambda_arn,
-            InvocationType="Event",
-            Payload=json.dumps(payload).encode(),
-        )
+        await asyncio.to_thread(_invoke_notification, payload, "Event")
     except Exception:  # noqa: BLE001 — immediate UX sends are non-fatal
         if not immediate:
             raise
@@ -375,12 +410,7 @@ async def send_typing(phone: str, message_id: str) -> None:
         "data": {"phone": phone, "message_id": message_id},
     }
     try:
-        await asyncio.to_thread(
-            _lambda_client().invoke,
-            FunctionName=config.notification_lambda_arn,
-            InvocationType="Event",
-            Payload=json.dumps(payload).encode(),
-        )
+        await asyncio.to_thread(_invoke_notification, payload, "Event")
     except Exception:  # noqa: BLE001 — typing indicator failure is non-fatal
         logger.debug("send_typing failed", exc_info=True)
 
@@ -475,12 +505,7 @@ async def send_text(
         },
     }
     try:
-        await asyncio.to_thread(
-            _lambda_client().invoke,
-            FunctionName=config.notification_lambda_arn,
-            InvocationType="Event",
-            Payload=json.dumps(payload).encode(),
-        )
+        await asyncio.to_thread(_invoke_notification, payload, "Event")
     except Exception:  # noqa: BLE001 — immediate UX sends are non-fatal
         if not immediate:
             raise
@@ -513,10 +538,7 @@ async def upload_media(bucket: str, key: str) -> str:
         "data": {"bucket": bucket, "key": key},
     }
     resp = await asyncio.to_thread(
-        _lambda_client().invoke,
-        FunctionName=config.notification_lambda_arn,
-        InvocationType="RequestResponse",
-        Payload=json.dumps(payload).encode(),
+        _invoke_notification, payload, "RequestResponse", with_grant=False
     )
     # RequestResponse returns the handler's full return value as the payload.
     # The notification handler returns {"statusCode": 200, "body": json.dumps({"media_id": ...})},

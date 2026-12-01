@@ -116,9 +116,6 @@ global_settings:
       path: "infra-terraform/modules/runtime/codebuild.tf"
       reason: "[FALSE POSITIVE] The rule flags s3:GetObject in any policy that has a Resource '*' statement anywhere. Here s3:GetObject is scoped to the agent source bucket (or its key prefix in the shared artifacts bucket); the only '*' statement is ecr:GetAuthorizationToken, which has no resource-level permissions."
     - rule_id: terraform.lang.security.iam.no-iam-data-exfiltration.no-iam-data-exfiltration
-      path: "infra-terraform/modules/templates/main.tf"
-      reason: "[FALSE POSITIVE] The rule flags s3:GetObject in any policy that has a Resource '*' statement anywhere. Here s3:GetObject is scoped to the template source bucket (or its key prefix in the shared artifacts bucket); the only '*' statement is the social-messaging template actions (see CKV_AWS_355 below)."
-    - rule_id: terraform.lang.security.iam.no-iam-data-exfiltration.no-iam-data-exfiltration
       path: "socialagent-admin-console/infra-terraform/modules/api/main.tf"
       reason: "[FALSE POSITIVE] The rule flags S3 and Secrets Manager reads in any policy that has a Resource '*' statement anywhere. Here s3:GetObject is scoped to the registry bucket and GetSecretValue to this account's *-event-webhook-secret-* entries; the '*' statements are actions such as cloudwatch:GetMetricData and social-messaging:ListLinkedWhatsAppBusinessAccounts."
     - rule_id: terraform.lang.security.iam.no-iam-resource-exposure.no-iam-resource-exposure
@@ -135,7 +132,7 @@ global_settings:
       path: "infra-terraform/modules/event-api/main.tf"
       reason: "[DEFERRED TO PROD (KMS-CMK)] CloudWatch log group uses default encryption; customer-managed CMK recommended for prod when customer key policy requires it. Same control as CKV_AWS_158."
     - rule_id: terraform.aws.security.aws-cloudwatch-log-group-unencrypted.aws-cloudwatch-log-group-unencrypted
-      path: "infra-terraform/modules/monitoring/main.tf"
+      path: "infra-terraform/modules/lambdas/main.tf"
       reason: "[DEFERRED TO PROD (KMS-CMK)] CloudWatch log group uses default encryption; customer-managed CMK recommended for prod when customer key policy requires it. Same control as CKV_AWS_158."
     - rule_id: terraform.aws.security.aws-cloudwatch-log-group-unencrypted.aws-cloudwatch-log-group-unencrypted
       path: "infra-terraform/modules/observability/main.tf"
@@ -356,16 +353,16 @@ global_settings:
     - rule_id: CKV_AWS_272
       path: "infra-terraform/modules/lambdas/main.tf"
       reason: "[DEFERRED TO PROD (code signing)] Lambda code signing requires an organizational signing profile / CI setup; left to the deployer's release process (threat model M4, A013)."
-    # --- infra-terraform/modules/monitoring/main.tf ---
     - rule_id: CKV_AWS_158
-      path: "infra-terraform/modules/monitoring/main.tf"
+      path: "infra-terraform/modules/lambdas/main.tf"
       reason: "[DEFERRED TO PROD (KMS-CMK)] CloudWatch log group uses default encryption; customer-managed CMK recommended for prod when customer key policy requires it."
+    - rule_id: CKV_AWS_338
+      path: "infra-terraform/modules/lambdas/main.tf"
+      reason: "[DEFERRED TO PROD (observability)] Log retention <1yr in this toolkit; prod should extend retention per compliance requirements."
+    # --- infra-terraform/modules/monitoring/main.tf ---
     - rule_id: CKV_AWS_26
       path: "infra-terraform/modules/monitoring/main.tf"
       reason: "[DEFERRED TO PROD (KMS-CMK)] The alarm topic (modules/monitoring) and the inbound WhatsApp topic (modules/sns) are unencrypted at rest by default: the service that publishes to each, CloudWatch and EUM Social, cannot use the AWS-managed alias/aws/sns key, whose key policy cannot be changed to grant it, so under that key no alarm would notify and no message would arrive. The alarm topic carries alarm metadata only, and SNS still stores messages with disk encryption. For prod, the root variable sns_kms_key_arn encrypts both with a customer-managed CMK whose key policy grants both publishing services; its validation rejects any alias, alias/aws/sns included, but cannot tell an AWS-managed key's ARN from a customer-managed one or check the key policy, so docs/configuration.md has the deployer check the key before the deploy and both topics after it. Threat model C002, C039."
-    - rule_id: CKV_AWS_338
-      path: "infra-terraform/modules/monitoring/main.tf"
-      reason: "[DEFERRED TO PROD (observability)] Log retention <1yr in this toolkit; prod should extend retention per compliance requirements."
     # --- infra-terraform/modules/observability/main.tf ---
     - rule_id: CKV_AWS_158
       path: "infra-terraform/modules/observability/main.tf"
@@ -460,9 +457,6 @@ global_settings:
     - rule_id: CKV_AWS_338
       path: "infra-terraform/modules/templates/main.tf"
       reason: "[DEFERRED TO PROD (observability)] Log retention <1yr in this toolkit; prod should extend retention per compliance requirements."
-    - rule_id: CKV_AWS_355
-      path: "infra-terraform/modules/templates/main.tf"
-      reason: "[FALSE POSITIVE] social-messaging (WhatsApp) API actions do not support resource-level ARNs; '*' resource is required by the service, scoped by action."
     # --- infra-terraform/packaging.tf ---
     - rule_id: CKV2_AWS_62
       path: "infra-terraform/packaging.tf"

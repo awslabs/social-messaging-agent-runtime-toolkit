@@ -1239,3 +1239,116 @@ def test_personal_assistant_task_needs_the_cron_floor_as_notice(tmp_path):
         assert out[label]["calls"] == [], label
     for label in ("unread_local_2_days", "unread_offset_20", "unread_east_20"):
         assert out[label]["out"]["status"] == "scheduled", (label, out[label])
+
+
+# The blueprint's schedule_task check, the runtime's expression and the
+# notification Lambda's check_notice, each with the clock it reads.
+_NOTICE_ACROSS_LAYERS = r"""
+import json
+from datetime import UTC, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+import socialagent_runtime.scheduler as scheduler
+from socialagent.scheduler import rules
+from src import tools as t
+
+CLOCK = [None]
+
+
+class _Clock(datetime):
+    @classmethod
+    def now(cls, tz=None):
+        return CLOCK[0].astimezone(tz)
+
+
+t.datetime = _Clock
+scheduler.datetime = _Clock
+
+# How long the request may take from the tool's clock to the Lambda's.
+TRANSIT = timedelta(seconds=59)
+T = datetime(2026, 11, 27, 12, 0, tzinfo=UTC)
+MX = "America/Mexico_City"
+NY = "America/New_York"
+EAST = "Pacific/Kiritimati"
+QUARTER = timedelta(minutes=15)
+
+
+def wall(instant, zone):
+    return instant.astimezone(ZoneInfo(zone)).strftime("%Y-%m-%dT%H:%M:%S")
+
+
+def lambda_says(expression, zone, now):
+    try:
+        return "ok" if rules.check_notice("invoke_agent", expression, zone, now=now) is None else "start"
+    except ValueError as exc:
+        return str(exc)
+
+
+def layers(now, delay=0, at_datetime="", zone=""):
+    CLOCK[0] = now
+    timing = t._one_shot_timing(delay, at_datetime, zone)
+    expression, sent_zone = scheduler._resolve_expression(
+        timing.get("delay_minutes", 0), timing.get("at"), None, timing.get("timezone")
+    )
+    return {
+        "tool": t._task_too_soon(timing),
+        "expression": expression,
+        "lambda": lambda_says(expression, sent_zone, now + TRANSIT),
+        "lambda_no_transit": lambda_says(expression, sent_zone, now),
+    }
+
+
+cases = {
+    "delay_15": layers(T, delay=15),
+    "delay_16": layers(T, delay=16),
+    "delay_30": layers(T, delay=30),
+    "aware_15": layers(T, at_datetime=(T + QUARTER).astimezone(timezone(timedelta(hours=-6))).isoformat()),
+    "local_15": layers(T, at_datetime=wall(T + QUARTER, MX), zone=MX),
+    # 02:30 New York time on 2027-03-14 falls in the spring-forward gap, and
+    # 01:30 on 2026-11-01 happens twice; both read at their first offset.
+    "gap_15": layers(datetime(2027, 3, 14, 7, 15, tzinfo=UTC), at_datetime="2027-03-14T02:30:00", zone=NY),
+    "fold_15": layers(datetime(2026, 11, 1, 5, 15, tzinfo=UTC), at_datetime="2026-11-01T01:30:00", zone=NY),
+    "delay_13": layers(T, delay=13),
+}
+
+
+# An agent image with no tz database reads a naive time at UTC+14.
+def no_zone(name):
+    raise ZoneInfoNotFoundError(name)
+
+
+t.ZoneInfo = no_zone
+t._have_tz_database = lambda: False
+cases["unread_east_15"] = layers(T, at_datetime=wall(T + QUARTER, EAST), zone=EAST)
+cases["unread_local_2_days"] = layers(T, at_datetime=wall(T + timedelta(days=2), MX), zone=MX)
+print(json.dumps(cases))
+"""
+
+
+def test_a_task_the_tool_takes_the_notification_lambda_takes(tmp_path):
+    """schedule_task measures its 15 minutes before the runtime writes the
+    expression and the request reaches the Lambda, which checks again with
+    its own clock. Whatever the tool accepts at the boundary, the Lambda
+    accepts a minute later; what the tool refuses well short of it, the
+    Lambda refuses too."""
+    out = _run_blueprint(tmp_path, "personal-assistant", _NOTICE_ACROSS_LAYERS)
+
+    boundary = (
+        "delay_15",
+        "delay_16",
+        "delay_30",
+        "aware_15",
+        "local_15",
+        "gap_15",
+        "fold_15",
+        "unread_east_15",
+        "unread_local_2_days",
+    )
+    for label in boundary:
+        assert out[label]["tool"] == "", (label, out[label])
+    for label, case in out.items():
+        if case["tool"] == "":
+            assert case["lambda"] == "ok", (label, case)
+
+    assert out["delay_13"]["tool"], out["delay_13"]
+    assert "minutes' notice" in out["delay_13"]["lambda_no_transit"]
