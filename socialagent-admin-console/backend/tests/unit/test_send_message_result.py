@@ -165,3 +165,54 @@ def test_the_notification_handler_still_reads_those_fields():
 
     assert 'data.get("memory_text"' in source
     assert 'data.get("log_to_memory")' in source
+
+
+# ── a refused template is returned, not raised (#241) ─────────────────────────
+#
+# The notification Lambda now answers a template Meta has not approved with a
+# handled 4xx whose payload names the template, language and status, instead of
+# raising: Lambda does not retry a returned result, so the refusal no longer
+# runs three times, lands in the DLQ and sets off the error alarm. That leaves
+# no FunctionError to detect, and the invoke itself is a 200, so the payload's
+# own statusCode is what says the message was not sent.
+
+
+def test_a_returned_4xx_from_the_handler_is_not_reported_as_sent(caplog):
+    resp = _send({"StatusCode": 200, "Payload": _payload({"statusCode": 400, "body": "template dev_shop_reminder_clean (es_MX) is PENDING, not APPROVED"})})
+
+    assert resp["statusCode"] >= 400
+    body = json.loads(resp["body"])
+    assert body.get("sent") is not True
+    # The operator sees which template and why, without needing the log.
+    assert "dev_shop_reminder_clean" in body["error"]
+    assert "PENDING" in body["error"]
+    logged = [r for r in caplog.records if r.getMessage() == "send_message_failed"]
+    assert logged and logged[0].handler_status == 400
+
+
+def test_a_returned_refusal_masks_identifiers_in_its_body():
+    """A refusal body is an operator-facing reason, but it is still the Lambda's text."""
+    resp = _send({"StatusCode": 200, "Payload": _payload({"statusCode": 400, "body": "template arn:aws:lambda:us-east-1:111122223333:function:n for account 999988887777 is PENDING, not APPROVED"})})
+
+    body = json.loads(resp["body"])
+    assert "<arn>" in body["error"] and "arn:aws" not in body["error"]
+    assert "<account>" in body["error"] and "999988887777" not in body["error"]
+
+
+def test_a_returned_refusal_without_a_body_still_names_an_error():
+    """A handler that returns a non-2xx with no body leaves the error fields as the reason."""
+    resp = _send({"StatusCode": 200, "Payload": _payload({"statusCode": 500, "errorType": "TimeoutError", "errorMessage": "template lookup timed out"})})
+
+    body = json.loads(resp["body"])
+    assert resp["statusCode"] >= 400
+    assert body["sent"] is False
+    assert body["error"] == "Send failed: TimeoutError: template lookup timed out"
+
+
+def test_the_handler_ok_payloads_are_still_reported_as_sent():
+    """The handler's success bodies carry no statusCode or a 2xx one."""
+    for payload in ({"ok": True}, {"statusCode": 200, "body": "ok"}):
+        resp = _send({"Payload": _payload(payload)})
+
+        assert resp["statusCode"] == 200
+        assert json.loads(resp["body"])["sent"] is True
