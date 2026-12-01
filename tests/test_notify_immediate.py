@@ -31,10 +31,7 @@ import pytest
 
 from socialagent.handlers.notification import make_notification_handler
 
-# packages/socialagent-runtime is a dash-named dir wired in via sys.path (matches the
-# rest of the suite, e.g. test_notify_upload_media.py).
-
-from socialagent_runtime import notify as notify_mod  # noqa: E402
+from socialagent_runtime import notify as notify_mod
 
 
 _PROD_ARN = "arn:aws:lambda:::function:notify"

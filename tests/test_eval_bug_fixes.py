@@ -18,8 +18,6 @@ import pytest
 
 _REPO = Path(__file__).parent.parent
 
-# socialagent-runtime files are importable by filename (vendored package pattern)
-
 from socialagent_runtime import config as agent_config_mod  # noqa: E402
 
 

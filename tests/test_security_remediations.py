@@ -22,9 +22,9 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 
-from socialagent_runtime import config as config_mod  # noqa: E402
-from socialagent_runtime import constants as constants_mod  # noqa: E402
-from socialagent_runtime import scheduler as scheduler_mod  # noqa: E402
+from socialagent_runtime import config as config_mod
+from socialagent_runtime import constants as constants_mod
+from socialagent_runtime import scheduler as scheduler_mod
 
 
 def _schedule_op_answer(payload: dict, invocation_type: str) -> dict:

@@ -17,7 +17,7 @@ from socialagent.providers.eum_social import EUMSocialProvider, _verify_sns_sign
 # The real _validate_payload; conftest stubs bedrock_agentcore and loads
 # socialagent_runtime, so import it rather than mirroring it (a mirror
 # silently drifts from the code it claims to cover).
-from socialagent_runtime import _validate_payload  # noqa: E402
+from socialagent_runtime import _validate_payload
 
 
 # ── socialagent-runtime version validation ─────────────────────────────────────────────

@@ -23,9 +23,9 @@ from pathlib import Path
 import pytest
 
 
-from socialagent_runtime import _devfiles as runtime_devfiles  # noqa: E402
-from socialagent_runtime import notify as notify_mod  # noqa: E402
-from socialagent_runtime import state as state_mod  # noqa: E402
+from socialagent_runtime import _devfiles as runtime_devfiles
+from socialagent_runtime import notify as notify_mod
+from socialagent_runtime import state as state_mod
 
 from socialagent.buffer import store as buffer_store  # noqa: E402
 from socialagent.utils import devfiles as control_devfiles  # noqa: E402

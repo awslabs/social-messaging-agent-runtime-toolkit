@@ -38,8 +38,8 @@ from socialagent.handlers.scheduled import firing_record_key
 from socialagent.state.table import SocialAgentState
 
 
-from socialagent_runtime import config as rt_config  # noqa: E402
-from socialagent_runtime import scheduler as rt_sched  # noqa: E402
+from socialagent_runtime import config as rt_config
+from socialagent_runtime import scheduler as rt_sched
 
 REPO = Path(__file__).resolve().parents[1]
 TABLE = "dev-bot-state"

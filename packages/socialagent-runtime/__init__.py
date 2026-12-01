@@ -70,9 +70,18 @@ if TYPE_CHECKING:
 _LAZY = {
     "MemoryClient": ("bedrock_agentcore.memory", "MemoryClient"),
     "attachments": (".attachments", None),
+    "config": (".config", None),
+    "notify": (".notify", None),
+    "scheduler": (".scheduler", None),
+    "state": (".state", None),
     "socialagent_notify_context": (".notify", "outbound_context"),
     "record_turn": (".notify", "record_turn"),
 }
+
+
+def _lazy(name: str) -> Any:
+    """Return ``name`` from the module, so a test that patches it reaches the caller."""
+    return globals()[name] if name in globals() else __getattr__(name)
 
 
 def __getattr__(name: str) -> Any:
@@ -325,9 +334,7 @@ def _validate_payload(payload: dict) -> dict:
     if not socialagent:
         msg = "Payload missing 'socialagent' block. Is this agent being invoked through SMART?"
         raise ValueError(msg)
-    from .notify import record_turn  # noqa: PLC0415
-
-    record_turn(payload)
+    _lazy("record_turn")(payload)
     version = socialagent.get("version")
     if version != SOCIALAGENT_VERSION:
         msg = (
@@ -667,10 +674,7 @@ def create_memory_client(payload: dict) -> _MemClient | _DevMemClient:
     socialagent = _validate_payload(payload)
     if socialagent["memory_id"] == DEV_MODE_VALUE:
         return _DevMemClient(phone=payload.get("phone", ""))
-    # Looked up on the module, so a test that patches socialagent_runtime.MemoryClient
-    # reaches this call.
-    memory_client = globals().get("MemoryClient") or __getattr__("MemoryClient")
-    client = memory_client(region_name=socialagent.get("region", "us-east-1"))
+    client = _lazy("MemoryClient")(region_name=socialagent.get("region", "us-east-1"))
     return _MemClient(
         client=client,
         memory_id=socialagent["memory_id"],

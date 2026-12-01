@@ -23,7 +23,7 @@ from socialagent.constants import AGENT_TURN_OPERATIONS
 from socialagent.scheduler import rules
 
 
-from socialagent_runtime import scheduler as rt_sched  # noqa: E402
+from socialagent_runtime import scheduler as rt_sched
 
 PREFIX = "dev-bot"
 DIGITS = "525555550100"

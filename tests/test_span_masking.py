@@ -26,7 +26,7 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
 from opentelemetry.trace import Status, StatusCode
 
 
-from socialagent_runtime import _span_masking  # noqa: E402
+from socialagent_runtime import _span_masking
 
 PHONE = "+525555550100"
 DIGITS = "5555550100"

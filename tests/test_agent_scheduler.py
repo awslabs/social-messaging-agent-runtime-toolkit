@@ -25,7 +25,7 @@ import pytest
 from moto import mock_aws
 
 
-from socialagent_runtime import scheduler as sched  # noqa: E402
+from socialagent_runtime import scheduler as sched
 
 PHONE = "+525555550100"
 DIGITS = "525555550100"

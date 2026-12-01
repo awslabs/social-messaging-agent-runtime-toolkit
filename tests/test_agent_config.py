@@ -22,9 +22,7 @@ from __future__ import annotations
 
 import pytest
 
-# socialagent-runtime files are importable by filename (vendored package pattern).
-
-from socialagent_runtime import config as agent_config_mod  # noqa: E402
+from socialagent_runtime import config as agent_config_mod
 
 _REAL_ARN = "arn:aws:lambda:us-east-1:111122223333:function:notify"
 

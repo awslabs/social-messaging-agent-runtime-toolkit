@@ -24,10 +24,7 @@ import pytest
 
 from socialagent.handlers.notification import make_notification_handler
 
-# Make the agent-side notify module importable the same way the rest of the
-# suite does (packages/socialagent-runtime is a dash-named dir wired in via sys.path).
-
-from socialagent_runtime import notify as notify_mod  # noqa: E402
+from socialagent_runtime import notify as notify_mod
 
 
 # ── notification handler routing ───────────────────────────────────────────────

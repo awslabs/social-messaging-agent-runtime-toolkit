@@ -11,8 +11,8 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 
-from socialagent_runtime import messages as messages_mod  # noqa: E402
-from socialagent_runtime import notify as notify_mod  # noqa: E402
+from socialagent_runtime import messages as messages_mod
+from socialagent_runtime import notify as notify_mod
 
 
 # ── messages builders ─────────────────────────────────────────────────────────

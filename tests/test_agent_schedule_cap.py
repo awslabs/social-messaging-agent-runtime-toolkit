@@ -22,7 +22,7 @@ from types import SimpleNamespace
 import pytest
 
 
-from socialagent_runtime import scheduler as sched  # noqa: E402
+from socialagent_runtime import scheduler as sched
 
 PHONE = "+525555550100"
 CAP = 10

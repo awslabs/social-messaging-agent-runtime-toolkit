@@ -26,7 +26,7 @@ from socialagent.config import SocialAgentConfig
 from socialagent.state.table import SocialAgentState
 
 
-from socialagent_runtime import state as agent_state  # noqa: E402
+from socialagent_runtime import state as agent_state
 
 TABLE = "dev-bot-state"
 PHONE = "+15555550100"

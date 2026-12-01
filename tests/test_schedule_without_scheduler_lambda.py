@@ -33,9 +33,9 @@ from socialagent.handlers.notification import make_notification_handler
 from socialagent.handlers.scheduler_event import make_scheduler_handler
 
 
-from socialagent_runtime import config as rt_config  # noqa: E402
-from socialagent_runtime import constants as rt_constants  # noqa: E402
-from socialagent_runtime import scheduler as rt_sched  # noqa: E402
+from socialagent_runtime import config as rt_config
+from socialagent_runtime import constants as rt_constants
+from socialagent_runtime import scheduler as rt_sched
 
 REPO = Path(__file__).parent.parent
 DEV = "__socialagent_dev__"

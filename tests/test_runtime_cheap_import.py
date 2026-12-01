@@ -6,9 +6,9 @@
 The modules that call AWS (``notify``, ``state``, ``scheduler``, ``attachments``)
 load on first use, so a project's own tests, or any process with the package on
 its path, can import the package and ``messages`` without ``boto3``,
-``bedrock-agentcore`` or ``NOTIFICATION_LAMBDA_ARN``. The log masking still
-installs on import (ADR-0013). Each case runs in a fresh interpreter, because
-this suite's conftest mocks ``bedrock_agentcore`` and imports the package.
+``bedrock-agentcore`` or ``NOTIFICATION_LAMBDA_ARN``. The log and span masking
+still install on import. Each case runs in a fresh interpreter, because this
+suite's conftest mocks ``bedrock_agentcore`` and imports the package.
 """
 
 from __future__ import annotations
@@ -80,6 +80,32 @@ def test_importing_the_package_installs_log_masking() -> None:
             "x", logging.INFO, "x.py", 1, "order for %s", ("+525555550100",), None
         )
         assert record.getMessage() == "order for +...0100", record.getMessage()
+        """
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def test_importing_the_package_installs_span_masking() -> None:
+    result = _run(
+        """
+        from opentelemetry.sdk.trace import Span
+        from socialagent_runtime import messages  # noqa: F401
+        assert getattr(Span.record_exception, "_socialagent_masks_phone_numbers", False)
+        """
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def test_submodules_stay_reachable_as_package_attributes() -> None:
+    result = _run(
+        """
+        import os
+        os.environ["NOTIFICATION_LAMBDA_ARN"] = "__socialagent_dev__"
+        sys.meta_path.pop(0)  # this case has the AWS libraries
+        for name in ("config", "notify", "state", "scheduler", "attachments"):
+            module = getattr(runtime, name)
+            assert module is sys.modules[f"socialagent_runtime.{name}"], name
+        assert runtime.record_turn is runtime.notify.record_turn
         """
     )
     assert result.returncode == 0, result.stderr

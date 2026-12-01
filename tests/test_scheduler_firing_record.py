@@ -42,8 +42,8 @@ from socialagent.scheduler import eventbridge
 from socialagent.state.table import SocialAgentState
 
 
-from socialagent_runtime import constants as rt_constants  # noqa: E402
-from socialagent_runtime import scheduler as rt_sched  # noqa: E402
+from socialagent_runtime import constants as rt_constants
+from socialagent_runtime import scheduler as rt_sched
 
 REPO = Path(__file__).resolve().parents[1]
 TABLE = "dev-bot-state"

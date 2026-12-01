@@ -17,7 +17,7 @@ import pytest
 from botocore.exceptions import ClientError
 
 
-from socialagent_runtime import state as state_mod  # noqa: E402
+from socialagent_runtime import state as state_mod
 
 PHONE = "+5215555550100"
 KEY = "current_operation_id"

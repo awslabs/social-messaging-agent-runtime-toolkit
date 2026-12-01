@@ -13,7 +13,7 @@ SMART (Social Messaging Agent Runtime Toolkit) is framework-agnostic. Your agent
 
 > See [Architecture](architecture.md) for a full explanation of the two-layer model and how `socialagent_runtime` fits in.
 
-Importing `socialagent_runtime` needs no AWS library: `messages`, `constants` and `phone` work without `boto3`, `bedrock-agentcore` or `NOTIFICATION_LAMBDA_ARN`, and `notify`, `state`, `scheduler` and `attachments` load on first use. The import also masks phone numbers in every log record of the process, and in exceptions recorded on OpenTelemetry spans, your project's tests included: a log record's message is formatted and masked when it is made, and its `args` and `exc_info` are cleared.
+Importing `socialagent_runtime` needs no AWS library: `messages`, `constants` and `phone` work without `boto3`, `bedrock-agentcore` or `NOTIFICATION_LAMBDA_ARN`, and `notify`, `config`, `state`, `scheduler`, `attachments`, `socialagent_notify_context`, `record_turn` and `MemoryClient` load the first time they are used. The configuration check for `NOTIFICATION_LAMBDA_ARN` runs when `socialagent_runtime.config` first loads, so import it in `agent.py`, as the blueprints do, to have a missing value stop the agent at start rather than on its first turn. The import also masks phone numbers in every log record of the process, and in exceptions recorded on OpenTelemetry spans, your project's tests included: a log record's message is formatted and masked when it is made, and its `args` and `exc_info` are cleared.
 
 ## agent.py is just the entrypoint
 
