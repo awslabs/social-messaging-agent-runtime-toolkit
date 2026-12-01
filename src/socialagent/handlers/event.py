@@ -30,6 +30,7 @@ from socialagent.constants import (
 from socialagent.handlers.common import (
     gap_seconds,
     log_delivered,
+    run_handler,
     send_and_log,
     text_chunks,
 )
@@ -182,6 +183,11 @@ class EventContext:
             name: Template name (without prefix).
             params: Ordered body parameter values.
             language: BCP-47 language code.
+
+        Raises:
+            TemplateNotApprovedError: (``socialagent.providers``) Meta has not
+                approved the template in ``language``; nothing was sent or
+                written to memory, so the handler can fall back, e.g. to text.
         """
         await self._provider.send_template(phone, name, language, params)
         try:
@@ -372,6 +378,6 @@ def make_event_handler(
         return {"statusCode": 200, "body": "ok"}
 
     def sync_handler(event: dict, _context: object = None) -> dict:
-        return asyncio.run(handler(event, _context))
+        return run_handler(handler(event, _context))
 
     return sync_handler

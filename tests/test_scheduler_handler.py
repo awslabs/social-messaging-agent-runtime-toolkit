@@ -230,7 +230,7 @@ def test_send_message_retries_transient_failure(provider, memory_writer):
         side_effect=[Exception("ThrottlingException"), "msg-2"]
     )
     handler = make_scheduler_handler(provider, memory_writer, {})
-    with patch("socialagent.handlers.scheduler_event.asyncio.sleep", new=AsyncMock()):
+    with patch("socialagent.handlers.scheduled.asyncio.sleep", new=AsyncMock()):
         result = handler(_send_message(type="interactive", payload={}))
     assert result["statusCode"] == 200
     assert provider.send_message.await_count == 2
@@ -344,10 +344,11 @@ def test_custom_operation_receives_schedule_id_from_event(provider, memory_write
     assert called["event"]["schedule_id"] == "abc123-task"
 
 
-def test_custom_operation_does_not_clobber_existing_schedule_id(
+def test_a_schedule_id_inside_data_does_not_replace_the_real_one(
     provider, memory_writer
 ):
-    """If data already carries a schedule_id (shouldn't happen, but safety), don't overwrite."""
+    """The top-level schedule_id is the one the schedule was created with; a
+    ``schedule_id`` key its data carries does not reach the handler."""
     called = {}
 
     async def on_task(event: dict, ctx: EventContext) -> None:
@@ -357,13 +358,16 @@ def test_custom_operation_does_not_clobber_existing_schedule_id(
     result = handler(
         {
             "operation": "invoke_agent",
-            "schedule_id": "top-level",
-            "data": {"phone": "+525555550100", "schedule_id": "data-level"},
+            "schedule_id": "525555550100-invoke_agent-abcd1234",
+            "data": {
+                "phone": "+525555550100",
+                "prompt": "hello",
+                "schedule_id": "15555550100-invoke_agent-abcd1234",
+            },
         }
     )
     assert result["statusCode"] == 200
-    # data.setdefault should NOT overwrite:
-    assert called["event"]["schedule_id"] == "data-level"
+    assert called["event"]["schedule_id"] == "525555550100-invoke_agent-abcd1234"
 
 
 def test_unknown_operation_returns_400(provider, memory_writer):
@@ -407,7 +411,7 @@ def test_send_text_retries_transient_failure(provider, memory_writer):
         side_effect=[Exception("ThrottlingException"), "msg-1"]
     )
     handler = make_scheduler_handler(provider, memory_writer, {})
-    with patch("socialagent.handlers.scheduler_event.asyncio.sleep", new=AsyncMock()):
+    with patch("socialagent.handlers.scheduled.asyncio.sleep", new=AsyncMock()):
         result = handler(
             {
                 "operation": "send_text",
@@ -439,7 +443,7 @@ def test_send_text_gives_up_after_max_attempts(provider, memory_writer):
     provider.send_text = AsyncMock(side_effect=Exception("ServiceUnavailable"))
     handler = make_scheduler_handler(provider, memory_writer, {})
     with (
-        patch("socialagent.handlers.scheduler_event.asyncio.sleep", new=AsyncMock()),
+        patch("socialagent.handlers.scheduled.asyncio.sleep", new=AsyncMock()),
         pytest.raises(Exception, match="ServiceUnavailable"),
     ):
         handler(
@@ -478,7 +482,7 @@ def test_chunked_send_text_does_not_resend_delivered_chunks(memory_writer):
 
     provider = ChunkingProvider()
     handler = make_scheduler_handler(provider, memory_writer, {})
-    with patch("socialagent.handlers.scheduler_event.asyncio.sleep", new=AsyncMock()):
+    with patch("socialagent.handlers.scheduled.asyncio.sleep", new=AsyncMock()):
         result = handler(
             {
                 "operation": "send_text",

@@ -669,3 +669,9 @@ output "runtime_name" {
 output "ecr_repository_url" {
   value = local.ecr_url
 }
+
+# What the runtime runs with; the root's plan tests compare it with the
+# notification Lambda's (tftest/recipient_grant_infra.tftest.hcl).
+output "environment_variables" {
+  value = aws_bedrockagentcore_agent_runtime.main.environment_variables
+}

@@ -14,14 +14,17 @@ All operations are no-ops returning ``None`` when ``_state_table_name`` is empty
 or set to the dev-mode sentinel (``__socialagent_dev__``).
 
 A ``pk`` that starts with ``_`` belongs to no user: the scheduler and
-notification Lambdas keep the firing records of schedules under ``_schedule#…``
-and the rate limiter its counters under ``_ratelimit#…``.
+notification Lambdas keep the firing records of schedules under ``_schedule#…``,
+the notification Lambda its schedule cap leases under ``_schedlock#…`` and the
+rate limiter its counters under ``_ratelimit#…``.
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
+import secrets
+from decimal import Decimal
 import time
 from typing import Any
 
@@ -36,10 +39,15 @@ def _expired(item: dict) -> bool:
     """Whether a stored item's ``ttl`` has passed.
 
     DynamoDB deletes expired items in the background, so one can still be
-    returned for days. An item with no ``ttl`` never expires.
+    returned for days. Its TTL acts only on a Number, so an item with no
+    ``ttl``, or one that is not a number (a String, a Boolean), never expires.
     """
     ttl = item.get("ttl")
-    return ttl is not None and ttl < int(time.time())
+    return (
+        isinstance(ttl, (int, float, Decimal))
+        and not isinstance(ttl, bool)
+        and ttl < int(time.time())
+    )
 
 
 class SocialAgentState:
@@ -188,9 +196,11 @@ class SocialAgentState:
                         "data": json.dumps(now),
                         "ttl": now + ttl_minutes * 60,
                     },
-                    ConditionExpression="attribute_not_exists(sk) OR #ttl < :now",
+                    ConditionExpression=(
+                        "attribute_not_exists(sk) OR (attribute_type(#ttl, :n) AND #ttl < :now)"
+                    ),
                     ExpressionAttributeNames={"#ttl": "ttl"},
-                    ExpressionAttributeValues={":now": now},
+                    ExpressionAttributeValues={":now": now, ":n": "N"},
                 )
             except ClientError as exc:
                 if (
@@ -202,3 +212,76 @@ class SocialAgentState:
             return True
 
         return await asyncio.to_thread(_claim)
+
+    async def lease(self, pk: str, name: str, seconds: int) -> str | None | bool:
+        """Hold the ``lease#{name}`` item for ``seconds``; a token while held.
+
+        One conditional ``PutItem`` writes a random holder token, and succeeds
+        only when no lease exists or the one there has expired, so a holder
+        that died mid-call blocks the next for at most ``seconds``.
+
+        Returns:
+            The holder token to pass to :meth:`release`, ``False`` while
+            another holder has the lease, and ``None`` when no table is
+            configured.
+
+        Raises:
+            botocore.exceptions.ClientError: any DynamoDB error but the failed
+                condition.
+        """
+        table = self._table()
+        if table is None:
+            return None
+
+        def _take() -> str | bool:
+            now = int(time.time())
+            token = secrets.token_hex(16)
+            try:
+                table.put_item(
+                    Item={
+                        "pk": pk,
+                        "sk": f"lease#{name}",
+                        "holder": token,
+                        "expires": now + seconds,
+                        "ttl": now + seconds,
+                    },
+                    ConditionExpression="attribute_not_exists(sk) OR #expires < :now",
+                    ExpressionAttributeNames={"#expires": "expires"},
+                    ExpressionAttributeValues={":now": now},
+                )
+            except ClientError as exc:
+                if (
+                    exc.response.get("Error", {}).get("Code")
+                    == "ConditionalCheckFailedException"
+                ):
+                    return False
+                raise
+            return token
+
+        return await asyncio.to_thread(_take)
+
+    async def release(self, pk: str, name: str, token: str) -> None:
+        """Delete the ``lease#{name}`` item only while ``token`` holds it.
+
+        A holder that outlived its lease finds another token there and deletes
+        nothing, so it cannot free the lease the next holder took.
+        """
+        table = self._table()
+        if table is None:
+            return
+
+        def _release() -> None:
+            try:
+                table.delete_item(
+                    Key={"pk": pk, "sk": f"lease#{name}"},
+                    ConditionExpression="holder = :token",
+                    ExpressionAttributeValues={":token": token},
+                )
+            except ClientError as exc:
+                if (
+                    exc.response.get("Error", {}).get("Code")
+                    != "ConditionalCheckFailedException"
+                ):
+                    raise
+
+        await asyncio.to_thread(_release)

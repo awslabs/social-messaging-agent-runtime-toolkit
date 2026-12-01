@@ -38,14 +38,13 @@ runs unrecorded.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from functools import partial
 
 from socialagent.constants import OUTBOUND_GAP_SECONDS, SCHEDULER_SOURCE
 from socialagent.config import SocialAgentConfig
-from socialagent.handlers.common import log_delivered, send_and_log
+from socialagent.handlers.common import log_delivered, run_handler, send_and_log
 from socialagent.handlers.event import EventContext
 from socialagent.handlers.scheduled import (
     FiringRecord,
@@ -287,8 +286,11 @@ def make_scheduler_handler(
                 # schedule_id travels at the top level of the EventBridge payload,
                 # not inside data — surface it so handlers can derive per-schedule
                 # session ids instead of collapsing every task onto one session.
+                # Assigned, not defaulted: the top-level id is the one the
+                # schedule op writes with the schedule's name, and a key of the
+                # same name in data must not stand in for it.
                 if event.get("schedule_id"):
-                    data.setdefault("schedule_id", event["schedule_id"])
+                    data["schedule_id"] = event["schedule_id"]
                 run = partial(fn, data, ctx)
 
         # Recorded before the run and kept if it fails, so each firing runs at
@@ -299,6 +301,6 @@ def make_scheduler_handler(
         return {"statusCode": 200, "body": "ok"}
 
     def sync_handler(event: dict, _context: object = None) -> dict:
-        return asyncio.run(handler(event, _context))
+        return run_handler(handler(event, _context))
 
     return sync_handler

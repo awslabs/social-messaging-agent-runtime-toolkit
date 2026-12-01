@@ -63,6 +63,10 @@ export interface StackStatus {
   messages24h: number;  // webhook invocations less the console's probes; WhatsApp receipts invoke it too
   lastDeploy: string;
   lambdas: LambdaMetrics[];
+  /** Present on Stack Detail when the webhook's MODEL_ID is in the LEGACY lifecycle. */
+  modelId?: string;
+  modelLifecycle?: "LEGACY";
+  modelDocsUrl?: string;
 }
 
 /** Conversation from AgentCore Memory. */
@@ -196,11 +200,6 @@ export interface TemplateDetail {
   language: string;
   status: string;
   components: { type: string; text: string; variables?: { position: number; name: string }[] }[];
-}
-
-/** Config update payload for Lambda env vars. */
-export interface ConfigUpdate {
-  environmentVariables: Record<string, string>;
 }
 
 /** Lambda error log entry. */

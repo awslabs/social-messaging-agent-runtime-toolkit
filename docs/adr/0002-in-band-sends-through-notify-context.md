@@ -37,6 +37,7 @@ Every message a tool sends during an agent turn goes through `socialagent_notify
 - `log_to_memory` and `memory_text` have no effect on a queued message: the webhook drain never reads them. The text the agent says in its reply is what persists across turns (see [ADR-0006](0006-memory-ownership.md)).
 - If the agent turn raises, the queue is dropped with it and the user gets the generic error text. A send that must survive that uses `immediate=True`, whose failures are logged and swallowed.
 - The webhook sends consecutive messages `outbound_gap_seconds` apart, because WhatsApp can deliver back-to-back messages out of order.
+- Since the next release, a send to another phone comes from an event or scheduler handler: the notification Lambda sends agent code's direct sends, `immediate=True` included, only to the phone of a grant, which names the user of the turn for 15 minutes.
 
 ## Open questions
 
