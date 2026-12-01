@@ -16,19 +16,15 @@ from __future__ import annotations
 
 import asyncio
 import json
-import sys
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
 
-_AGENT_PATH = str(Path(__file__).parent.parent / "packages" / "socialagent-runtime")
-if _AGENT_PATH not in sys.path:
-    sys.path.insert(0, _AGENT_PATH)
 
-import config as config_mod  # noqa: E402
-import constants as constants_mod  # noqa: E402
-import scheduler as scheduler_mod  # noqa: E402
+from socialagent_runtime import config as config_mod  # noqa: E402
+from socialagent_runtime import constants as constants_mod  # noqa: E402
+from socialagent_runtime import scheduler as scheduler_mod  # noqa: E402
 
 
 def _schedule_op_answer(payload: dict, invocation_type: str) -> dict:

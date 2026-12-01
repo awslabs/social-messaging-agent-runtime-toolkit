@@ -6,18 +6,13 @@
 from __future__ import annotations
 
 import json
-import sys
-from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
 
-_AGENT_PATH = str(Path(__file__).parent.parent / "packages" / "socialagent-runtime")
-if _AGENT_PATH not in sys.path:
-    sys.path.insert(0, _AGENT_PATH)
 
-import messages as messages_mod  # noqa: E402
-import notify as notify_mod  # noqa: E402
+from socialagent_runtime import messages as messages_mod  # noqa: E402
+from socialagent_runtime import notify as notify_mod  # noqa: E402
 
 
 # ── messages builders ─────────────────────────────────────────────────────────

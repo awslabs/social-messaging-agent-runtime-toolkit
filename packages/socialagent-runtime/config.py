@@ -13,10 +13,7 @@ import logging
 import os
 from dataclasses import dataclass
 
-try:
-    from .constants import DEV_MODE_VALUE
-except ImportError:
-    from constants import DEV_MODE_VALUE  # type: ignore[no-redef]
+from .constants import DEV_MODE_VALUE
 
 logger = logging.getLogger(__name__)
 

@@ -15,9 +15,7 @@ from __future__ import annotations
 
 import json
 from decimal import Decimal
-import sys
 import time
-from pathlib import Path
 from unittest.mock import patch
 
 import boto3
@@ -27,11 +25,8 @@ from moto import mock_aws
 from socialagent.config import SocialAgentConfig
 from socialagent.state.table import SocialAgentState
 
-_AGENT_PATH = str(Path(__file__).parent.parent / "packages" / "socialagent-runtime")
-if _AGENT_PATH not in sys.path:
-    sys.path.insert(0, _AGENT_PATH)
 
-import state as agent_state  # noqa: E402
+from socialagent_runtime import state as agent_state  # noqa: E402
 
 TABLE = "dev-bot-state"
 PHONE = "+15555550100"

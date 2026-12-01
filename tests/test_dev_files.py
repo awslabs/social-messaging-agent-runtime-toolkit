@@ -22,13 +22,10 @@ from pathlib import Path
 
 import pytest
 
-_AGENT_PATH = str(Path(__file__).parent.parent / "packages" / "socialagent-runtime")
-if _AGENT_PATH not in sys.path:
-    sys.path.insert(0, _AGENT_PATH)
 
-import _devfiles as runtime_devfiles  # noqa: E402
-import notify as notify_mod  # noqa: E402
-import state as state_mod  # noqa: E402
+from socialagent_runtime import _devfiles as runtime_devfiles  # noqa: E402
+from socialagent_runtime import notify as notify_mod  # noqa: E402
+from socialagent_runtime import state as state_mod  # noqa: E402
 
 from socialagent.buffer import store as buffer_store  # noqa: E402
 from socialagent.utils import devfiles as control_devfiles  # noqa: E402

@@ -140,11 +140,7 @@ def test_personal_assistant_scheduling_crons_are_accepted():
     """Every cron the skill shows passes the runtime's own validator and has
     the year field of ``*`` that schedule_recurring takes, and the skill says
     that a year is refused."""
-    sys.path.insert(0, str(REPO_ROOT / "packages" / "socialagent-runtime"))
-    try:
-        from scheduler import _validate_cron_inner
-    finally:
-        sys.path.pop(0)
+    from socialagent_runtime.scheduler import _validate_cron_inner
 
     text = (_PA / "src" / "skills" / "scheduling.md").read_text()
     crons = re.findall(r'cron="([^"]+)"', text)
@@ -201,11 +197,7 @@ def test_personal_assistant_skill_says_what_a_task_cannot_schedule():
     """schedule_task refuses a task due sooner than the cron floor, and the
     tools that create schedules refuse inside a task, so the skill says both,
     with the floor the runtime enforces, or the agent offers what fails."""
-    sys.path.insert(0, str(REPO_ROOT / "packages" / "socialagent-runtime"))
-    try:
-        from scheduler import MIN_CRON_INTERVAL_MINUTES
-    finally:
-        sys.path.pop(0)
+    from socialagent_runtime.scheduler import MIN_CRON_INTERVAL_MINUTES
 
     section = _scheduling_section("schedule_task")
     assert f"at least {MIN_CRON_INTERVAL_MINUTES} minutes" in section

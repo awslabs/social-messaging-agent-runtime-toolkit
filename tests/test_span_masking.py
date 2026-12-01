@@ -16,8 +16,6 @@ from __future__ import annotations
 
 import builtins
 from collections.abc import Sequence
-import sys
-from pathlib import Path
 
 import pytest
 from opentelemetry.sdk.trace import Span, TracerProvider
@@ -27,11 +25,8 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
 )
 from opentelemetry.trace import Status, StatusCode
 
-_AGENT_PATH = str(Path(__file__).parent.parent / "packages" / "socialagent-runtime")
-if _AGENT_PATH not in sys.path:
-    sys.path.insert(0, _AGENT_PATH)
 
-import _span_masking  # noqa: E402
+from socialagent_runtime import _span_masking  # noqa: E402
 
 PHONE = "+525555550100"
 DIGITS = "5555550100"

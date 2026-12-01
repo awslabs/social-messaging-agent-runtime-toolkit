@@ -56,12 +56,9 @@ from socialagent.providers.utils import extract_changes
 from socialagent.types import MessageType
 from socialagent.utils.phone import install_log_masking, mask_phone
 
-_AGENT_PATH = str(Path(__file__).parent.parent / "packages" / "socialagent-runtime")
-if _AGENT_PATH not in sys.path:
-    sys.path.insert(0, _AGENT_PATH)
 
-import notify as runtime_notify  # noqa: E402
-import scheduler as runtime_scheduler  # noqa: E402
+from socialagent_runtime import notify as runtime_notify  # noqa: E402
+from socialagent_runtime import scheduler as runtime_scheduler  # noqa: E402
 from bedrock_agentcore.memory.integrations.strands import (  # noqa: E402
     session_manager as session_manager_mod,
 )

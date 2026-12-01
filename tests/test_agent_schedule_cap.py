@@ -15,19 +15,14 @@ from __future__ import annotations
 
 import asyncio
 import json
-import sys
 import threading
 import time
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-_AGENT_PATH = str(Path(__file__).parent.parent / "packages" / "socialagent-runtime")
-if _AGENT_PATH not in sys.path:
-    sys.path.insert(0, _AGENT_PATH)
 
-import scheduler as sched  # noqa: E402
+from socialagent_runtime import scheduler as sched  # noqa: E402
 
 PHONE = "+525555550100"
 CAP = 10
