@@ -8,15 +8,17 @@ Vendored into agent projects by `socialagent init`. No Lambda handler code, no p
 
 from __future__ import annotations
 
+import importlib
 import json
 import logging
 import threading
-from typing import TypedDict
+from typing import TYPE_CHECKING, Any, TypedDict
 
-from bedrock_agentcore.memory import MemoryClient
-
+from . import messages
 from ._devfiles import dev_dir, private_dir
 from ._history import list_replay_safe
+from ._span_masking import install_span_masking
+from .constants import DEV_MODE_VALUE, SOCIALAGENT_VERSION
 from .phone import (
     actor_id_for_phone,
     install_log_masking,
@@ -28,11 +30,6 @@ from .phone import (
 # An exception's text or traceback can quote a user's number; a record factory
 # masks it before any handler sees the record, whoever installs the handlers.
 install_log_masking()
-
-try:
-    from ._span_masking import install_span_masking
-except ImportError:
-    from _span_masking import install_span_masking  # type: ignore[no-redef]
 
 # The same text recorded on an OpenTelemetry span (ADOT exports every span);
 # masked on the SDK's Span before the span ends, whoever records it.
@@ -61,17 +58,35 @@ class SocialAgentResponse(TypedDict, total=False):
     outbound_messages: list[dict]
 
 
-try:
-    from . import attachments, messages
-    from .constants import SOCIALAGENT_VERSION, DEV_MODE_VALUE
+if TYPE_CHECKING:
+    from bedrock_agentcore.memory import MemoryClient
+
+    from . import attachments
     from .notify import outbound_context as socialagent_notify_context
     from .notify import record_turn
-except ImportError:
-    import attachments  # type: ignore[no-redef]
-    import messages  # type: ignore[no-redef]
-    from constants import SOCIALAGENT_VERSION, DEV_MODE_VALUE  # type: ignore[no-redef]
-    from notify import outbound_context as socialagent_notify_context  # type: ignore[no-redef]
-    from notify import record_turn  # type: ignore[no-redef]
+
+# Names that need boto3, bedrock-agentcore or the agent's configuration load on
+# first use, so importing the package (or ``messages``) needs none of them.
+_LAZY = {
+    "MemoryClient": ("bedrock_agentcore.memory", "MemoryClient"),
+    "attachments": (".attachments", None),
+    "socialagent_notify_context": (".notify", "outbound_context"),
+    "record_turn": (".notify", "record_turn"),
+}
+
+
+def __getattr__(name: str) -> Any:
+    if name not in _LAZY:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    module_name, attr = _LAZY[name]
+    module = importlib.import_module(module_name, __name__)
+    value = module if attr is None else getattr(module, attr)
+    globals()[name] = value
+    return value
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals()) | set(_LAZY))
 
 
 def pin_sdk_loggers() -> None:
@@ -310,6 +325,8 @@ def _validate_payload(payload: dict) -> dict:
     if not socialagent:
         msg = "Payload missing 'socialagent' block. Is this agent being invoked through SMART?"
         raise ValueError(msg)
+    from .notify import record_turn  # noqa: PLC0415
+
     record_turn(payload)
     version = socialagent.get("version")
     if version != SOCIALAGENT_VERSION:
@@ -650,7 +667,10 @@ def create_memory_client(payload: dict) -> _MemClient | _DevMemClient:
     socialagent = _validate_payload(payload)
     if socialagent["memory_id"] == DEV_MODE_VALUE:
         return _DevMemClient(phone=payload.get("phone", ""))
-    client = MemoryClient(region_name=socialagent.get("region", "us-east-1"))
+    # Looked up on the module, so a test that patches socialagent_runtime.MemoryClient
+    # reaches this call.
+    memory_client = globals().get("MemoryClient") or __getattr__("MemoryClient")
+    client = memory_client(region_name=socialagent.get("region", "us-east-1"))
     return _MemClient(
         client=client,
         memory_id=socialagent["memory_id"],
