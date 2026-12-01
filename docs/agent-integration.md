@@ -13,6 +13,8 @@ SMART (Social Messaging Agent Runtime Toolkit) is framework-agnostic. Your agent
 
 > See [Architecture](architecture.md) for a full explanation of the two-layer model and how `socialagent_runtime` fits in.
 
+Importing `socialagent_runtime` needs no AWS library: `messages`, `constants` and `phone` work without `boto3`, `bedrock-agentcore` or `NOTIFICATION_LAMBDA_ARN`, and `notify`, `state`, `scheduler` and `attachments` load on first use. The import also masks phone numbers in every log record of the process, and in exceptions recorded on OpenTelemetry spans, your project's tests included: a log record's message is formatted and masked when it is made, and its `args` and `exc_info` are cleared.
+
 ## agent.py is just the entrypoint
 
 `agent.py` only needs to contain the `@app.entrypoint` function. AgentCore Runtime deploys your entire project directory, so you can structure your code however you want:
