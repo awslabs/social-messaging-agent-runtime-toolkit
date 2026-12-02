@@ -211,7 +211,7 @@ Without `STATE_TABLE_NAME`, state code still runs, but nothing outlives the sess
 
 | Attribute | Type | Description |
 |-----------|------|-------------|
-| `pk` | String | E.164 phone number, or a key that belongs to no user: `_ratelimit#…` for the rate limiter's counters, `_schedule#…` for the firing records of schedules, which the scheduler and notification Lambdas write |
+| `pk` | String | E.164 phone number, or a key that belongs to no user: `buf#…` for the webhook's message buffer, `_ratelimit#…` for the rate limiter's counters, `_schedule#…` for the firing records of schedules, which the scheduler and notification Lambdas write, and `_schedlock#…` for the notification Lambda's schedule cap leases. The agent runtime may use only keys starting with `+`; the others belong to the Lambdas |
 | `sk` | String | State key |
 | `data` | String | JSON-serialized value |
 | `ttl` | Number | Unix epoch expiry (DynamoDB TTL) |

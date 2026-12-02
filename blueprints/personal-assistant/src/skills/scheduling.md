@@ -36,6 +36,7 @@ You have five scheduling tools. Pick the right one based on what the user asks.
 - "Every morning at 7 write me a motivational quote" → `operation="invoke_agent", cron="0 7 * * ? *", message="Write a short motivational quote", timezone="America/Mexico_City"`
 - `operation` is `"reminder"` to send the same text each time, or `"invoke_agent"` to perform `message` as a task each time (text only, as with `schedule_task`). No other operation name works
 - Keeps firing until cancelled, and fires at most once every 15 minutes
+- An `invoke_agent` schedule's first run is at least 15 minutes away; a time sooner than that starts at its next occurrence, so say so
 - The cron's year field is always `*`: a cron with a year is refused. For one date and time, use `schedule_reminder` or `schedule_task`
 
 ### list_schedules() — See active schedules

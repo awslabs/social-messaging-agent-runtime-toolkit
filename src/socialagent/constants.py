@@ -154,3 +154,24 @@ TRANSCRIBE_TIMEOUT: int = 90
 
 TRANSCRIBE_S3_PREFIX: str = "socialagent-transcribe/"
 """S3 key prefix for temporary audio files uploaded for transcription."""
+
+# Session ids of scheduled agent tasks start with this; invoke_runtime mints
+# their grants with source "scheduled", which the schedule op refuses, so a
+# scheduled task cannot create schedules of its own.
+SCHEDULED_SESSION_PREFIX = "scheduled-task-"
+
+AGENT_TURN_OPERATIONS: frozenset[str] = frozenset({"invoke_agent"})
+"""The schedule operations whose handler starts an agent turn.
+
+The notification Lambda's ``schedule`` op gives each of them
+``MIN_CRON_INTERVAL_MINUTES`` of notice (``scheduler/rules.check_notice``), so
+agent code cannot space agent turns closer than a cron may. The Lambda cannot
+see a project's ``@app.on_schedule`` handlers, because its zip ships only
+``handlers/notification.py`` and ``handlers/shared/``
+(``infra-terraform/packaging.tf``), so this set names personal-assistant's
+``invoke_agent``, the one shipped handler that starts a turn. A test keeps it
+equal to the blueprint handlers that call ``invoke_runtime`` or
+``call_runtime``. A project handler that starts a turn under another name gets
+no notice (``docs/threat-model.md``, M7). Only the Lambda reads it, so the
+runtime package has no copy.
+"""

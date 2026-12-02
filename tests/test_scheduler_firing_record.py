@@ -36,7 +36,8 @@ from botocore.exceptions import ClientError
 from moto import mock_aws
 
 from socialagent import constants as layer_constants
-from socialagent.config import SocialAgentConfig
+from socialagent.config import ScheduleOpConfig, SocialAgentConfig
+from socialagent.handlers import notification
 from socialagent.handlers.scheduler_event import make_scheduler_handler
 from socialagent.scheduler import eventbridge
 from socialagent.state.table import SocialAgentState
@@ -386,11 +387,41 @@ class _DeployedConfig:
 
 
 def test_the_agent_schedule_asks_for_the_scheduled_time(monkeypatch):
+    """The runtime's schedule op request, run by the notification Lambda,
+    creates an Input that asks for the due time."""
     monkeypatch.setattr(rt_sched, "config", _DeployedConfig())
     monkeypatch.setattr(rt_sched, "_count_user_schedules", lambda phone: 0)
-    created = MagicMock()
-    monkeypatch.setattr(rt_sched, "_create_schedule", created)
+
+    def answer(payload, invocation_type):
+        body = {"statusCode": 200, "schedule_id": payload["data"]["schedule_id"]}
+        return {"Payload": MagicMock(read=lambda: json.dumps(body).encode())}
+
+    sent = MagicMock(side_effect=answer)
+    monkeypatch.setattr(rt_sched._notify, "_invoke_notification", sent)
     asyncio.run(rt_sched.schedule("reminder", PHONE, delay_minutes=30, data={}))
+    request = sent.call_args.args[0]
+    assert request["operation"] == "schedule"
+
+    client = MagicMock()
+    client.list_schedules.return_value = {"Schedules": []}
+    created = MagicMock()
+    monkeypatch.setattr(notification.boto3, "client", lambda *a, **k: client)
+    monkeypatch.setattr(notification, "_create_schedule", created)
+    cfg = ScheduleOpConfig(
+        scheduler_lambda_arn=_DeployedConfig.scheduler_lambda_arn,
+        scheduler_role_arn=_DeployedConfig.scheduler_role_arn,
+        scheduler_prefix=_DeployedConfig.scheduler_prefix,
+    )
+    result = asyncio.run(
+        notification._handle_schedule_op(
+            {"phone": PHONE, "src": "conversation"},
+            request["data"],
+            cfg,
+            None,
+            "arn:aws:lambda:us-east-1:123456789012:function:dev-bot-notification",
+        )
+    )
+    assert result["statusCode"] == 200
     assert created.call_args.args[4]["scheduled_time"] == PLACEHOLDER
 
 
