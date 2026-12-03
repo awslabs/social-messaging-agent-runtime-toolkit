@@ -9,6 +9,7 @@ prefix matching."""
 
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -63,7 +64,6 @@ async def test_upload_media_allows_legit_voice_and_image_keys():
     for key in (
         "stacks/my-stack/voice/a.mp3",
         "stacks/my-stack/images/b.jpg",
-        "stacks/my-stack/media/c",
     ):
         assert await p.upload_media_from_s3("my-stack-media", key) == "m-1"
 
@@ -84,12 +84,8 @@ async def test_upload_media_allows_legit_voice_and_image_keys():
 )
 @pytest.mark.asyncio
 async def test_upload_media_rejects_keys_outside_the_media_roots(key):
-    """Only voice/, images/ and media/ under MEDIA_PREFIX are uploadable.
-
-    The allowlist used to accept any key under the prefix, so a prompt-injected
-    agent could link stored conversation data and have it delivered as a
-    document. The roots match the notification role's read grant.
-    """
+    """Only voice/ and images/ under MEDIA_PREFIX are uploadable, the roots
+    the notification role's read grant names."""
     p = _media_provider()
     p._client.post_whatsapp_message_media.return_value = {"mediaId": "m-1"}
     assert await p.upload_media_from_s3("my-stack-media", key) == ""
@@ -102,11 +98,27 @@ async def test_upload_media_roots_apply_without_a_prefix():
     p = _media_provider()
     p._media_prefix = ""
     p._client.post_whatsapp_message_media.return_value = {"mediaId": "m-1"}
-    for key in ("voice/a.mp3", "images/b.jpg", "media/c"):
+    for key in ("voice/a.mp3", "images/b.jpg"):
         assert await p.upload_media_from_s3("my-stack-media", key) == "m-1"
-    for key in ("conversations/x.json", "secrets/creds.txt", "voicex/a.mp3"):
+    for key in ("conversations/x.json", "secrets/creds.txt", "voicex/a.mp3", "media/c"):
         assert await p.upload_media_from_s3("my-stack-media", key) == ""
-    assert p._client.post_whatsapp_message_media.call_count == 3
+    assert p._client.post_whatsapp_message_media.call_count == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("prefix", ["stacks/my-stack", ""])
+@pytest.mark.parametrize("root", ["media/", "media/inbound/"])
+async def test_upload_media_refuses_the_media_root(prefix, root):
+    """Inbound media (EUM's transit copies, staged attachments) is read, never
+    uploaded: only voice/ and images/ upload, with or without a prefix."""
+    p = _media_provider()
+    p._media_prefix = prefix
+    base = f"{prefix}/" if prefix else ""
+    p._client.post_whatsapp_message_media.return_value = {"mediaId": "m-1"}
+    assert await p.upload_media_from_s3("my-stack-media", f"{base}{root}x.jpg") == ""
+    p._client.post_whatsapp_message_media.assert_not_called()
+    for key in (f"{base}voice/a.mp3", f"{base}images/b.jpg"):
+        assert await p.upload_media_from_s3("my-stack-media", key) == "m-1"
 
 
 @pytest.mark.asyncio
@@ -125,6 +137,25 @@ async def test_webhook_drain_rejects_an_agent_link_outside_the_media_roots():
             "document": {
                 "link": "https://my-stack-media.s3.us-east-1.amazonaws.com/"
                 "stacks/my-stack/conversations/%2B525555550100.json"
+            }
+        },
+    }
+    assert await _upload_media_if_needed(rich, p) is rich
+    p._client.post_whatsapp_message_media.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_webhook_drain_refuses_a_media_root_link():
+    """A queued S3 link to an inbound attachment keeps its link and uploads nothing."""
+    from socialagent.handlers.webhook import _upload_media_if_needed
+
+    p = _media_provider()
+    rich = {
+        "type": "image",
+        "payload": {
+            "image": {
+                "link": "https://my-stack-media.s3.us-east-1.amazonaws.com/"
+                "stacks/my-stack/media/inbound/x.jpg"
             }
         },
     }
@@ -408,6 +439,24 @@ class _PrefixedProdConfig:
     region = "us-east-1"
 
 
+def _schedule_op_recorder() -> MagicMock:
+    """Stands in for notify._invoke_notification: records the schedule op
+    request and answers 200 with its id, as the notification Lambda does."""
+
+    def answer(payload, invocation_type):
+        body = {"statusCode": 200, "schedule_id": payload["data"]["schedule_id"]}
+        return {"Payload": MagicMock(read=lambda: json.dumps(body).encode())}
+
+    return MagicMock(side_effect=answer)
+
+
+def _op_name(created: MagicMock) -> str:
+    """The schedule name the recorded op request asks for."""
+    import scheduler as sched
+
+    return sched._schedule_name(created.call_args[0][0]["data"]["schedule_id"])
+
+
 class _RecordingClient:
     """Scheduler client fake: lists ``names``, records deletes."""
 
@@ -501,8 +550,8 @@ async def test_schedule_rejects_unsafe_operation(monkeypatch, operation):
     import scheduler as sched
 
     monkeypatch.setattr(sched, "config", _PrefixedProdConfig())
-    created = MagicMock()
-    monkeypatch.setattr(sched, "_create_schedule", created)
+    created = _schedule_op_recorder()
+    monkeypatch.setattr(sched._notify, "_invoke_notification", created)
     monkeypatch.setattr(sched, "_count_user_schedules", lambda phone: 0)
     with pytest.raises(ValueError, match="invalid operation"):
         await sched.schedule(operation, _ATTACKER, cron="0 9 * * ? *")
@@ -533,11 +582,12 @@ async def test_auto_id_is_owned_by_the_scheduling_phone(monkeypatch):
     import scheduler as sched
 
     monkeypatch.setattr(sched, "config", _PrefixedProdConfig())
-    created = MagicMock()
-    monkeypatch.setattr(sched, "_create_schedule", created)
+    created = _schedule_op_recorder()
+    monkeypatch.setattr(sched._notify, "_invoke_notification", created)
     monkeypatch.setattr(sched, "_count_user_schedules", lambda phone: 0)
     await sched.schedule("invoke_agent", _VICTIM, 5, {"prompt": "weather"})
-    name = created.call_args[0][0]
+    assert created.call_args[0][0]["operation"] == "schedule"
+    name = _op_name(created)
     assert name.startswith("dev-bot-15551234567-invoke-agent-")
     assert sched._owns_schedule(name, _VICTIM) is True
     assert sched._owns_schedule(name, _ATTACKER) is False
@@ -560,8 +610,8 @@ async def test_schedule_accepts_explicit_id_owned_by_the_phone(
     import scheduler as sched
 
     monkeypatch.setattr(sched, "config", _PrefixedProdConfig())
-    created = MagicMock()
-    monkeypatch.setattr(sched, "_create_schedule", created)
+    created = _schedule_op_recorder()
+    monkeypatch.setattr(sched._notify, "_invoke_notification", created)
     monkeypatch.setattr(sched, "_count_user_schedules", lambda phone: 0)
     sid = await sched.schedule(
         "visit_reminder",
@@ -571,7 +621,8 @@ async def test_schedule_accepts_explicit_id_owned_by_the_phone(
         schedule_id=schedule_id,
     )
     assert sid == schedule_id
-    assert sched._owns_schedule(created.call_args[0][0], _VICTIM) is True
+    assert created.call_args[0][0]["data"]["schedule_id"] == schedule_id
+    assert sched._owns_schedule(_op_name(created), _VICTIM) is True
 
 
 @pytest.mark.parametrize(
@@ -591,8 +642,8 @@ async def test_schedule_refuses_explicit_id_not_owned_by_the_phone(
     import scheduler as sched
 
     monkeypatch.setattr(sched, "config", _PrefixedProdConfig())
-    created = MagicMock()
-    monkeypatch.setattr(sched, "_create_schedule", created)
+    created = _schedule_op_recorder()
+    monkeypatch.setattr(sched._notify, "_invoke_notification", created)
     monkeypatch.setattr(sched, "_count_user_schedules", lambda phone: 0)
     with pytest.raises(ValueError, match="does not belong"):
         await sched.schedule("reminder", _ATTACKER, 5, {}, schedule_id=schedule_id)
@@ -605,8 +656,8 @@ async def test_schedule_requires_a_phone_outside_dev_mode(monkeypatch, phone):
     import scheduler as sched
 
     monkeypatch.setattr(sched, "config", _PrefixedProdConfig())
-    created = MagicMock()
-    monkeypatch.setattr(sched, "_create_schedule", created)
+    created = _schedule_op_recorder()
+    monkeypatch.setattr(sched._notify, "_invoke_notification", created)
     monkeypatch.setattr(sched, "_count_user_schedules", lambda phone: 0)
     with pytest.raises(ValueError, match="phone is required"):
         await sched.schedule("reminder", phone, 5, {"message": "hi"})

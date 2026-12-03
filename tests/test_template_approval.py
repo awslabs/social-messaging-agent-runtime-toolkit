@@ -539,7 +539,9 @@ def test_other_statuses_log_nothing(caplog, status: str) -> None:
 # ── Every role that sends can check a template's status ──────────────────────
 
 
-IAM = REPO_ROOT / "infra-terraform" / "modules" / "iam"
+INFRA = REPO_ROOT / "infra-terraform"
+IAM = INFRA / "modules" / "iam"
+TEMPLATES = INFRA / "modules" / "templates"
 # The roles that send WhatsApp messages, and so templates.
 _SENDERS = ["lambda_custom", "notification_service", "event_handler"]
 _STATUS_ACTIONS = {
@@ -557,11 +559,16 @@ _RESOURCE_TYPE = {
     "social-messaging:GetLinkedWhatsAppBusinessAccountPhoneNumber": "phone-number-id",
     "social-messaging:ListWhatsAppMessageTemplates": "waba",
 }
+# The stack's own resource of each type: its number, and the WABA in
+# whatsapp.waba_id (every WABA of the account in the Region when it is empty).
+# The plan tests in infra-terraform/tftest check what each local renders to.
+_PINNED = {"phone-number-id": "local.phone_number_arn", "waba": "local.waba_arn"}
 # Every social-messaging grant stays in the stack's own account and Region.
 _ARN_SCOPE = (
     "arn:aws:social-messaging:${data.aws_region.current.id}:"
     "${data.aws_caller_identity.current.account_id}:"
 )
+_SOCIAL_MESSAGING_ACTION = r'"(social-messaging:[\w*]+)"'
 
 
 def _role_policies() -> dict[str, str]:
@@ -598,28 +605,40 @@ def _statements(policy: str) -> dict[str, str]:
     return statements
 
 
+def _resource(statement: str) -> str:
+    """The expression assigned to the statement's ``Resource``, or ``""``."""
+    match = re.search(r'Resource\s*=\s*(\[[^\]]*\]|"[^"]*"|[\w.]+)', statement)
+    return match.group(1) if match else ""
+
+
+def _allows_social_messaging(statement: str) -> bool:
+    return bool(re.search(_SOCIAL_MESSAGING_ACTION, statement)) and not re.search(
+        r'Effect\s*=\s*"Deny"', statement
+    )
+
+
 def _misplaced_grants(policy: str) -> list[str]:
-    """Every social-messaging action in *policy* granted on a resource that is
-    not of its own type, or not in the stack's account and Region."""
+    """Every social-messaging action *policy* allows on anything but the
+    stack's own resource of the action's type. (The runtime role's Deny of
+    every social-messaging action has a test of its own in
+    test_terraform_hardening.py.)"""
     statements = _statements(policy)
     problems: list[str] = []
     in_statements = sum(
-        len(re.findall(r'"social-messaging:\w+"', s)) for s in statements.values()
+        len(re.findall(_SOCIAL_MESSAGING_ACTION, s)) for s in statements.values()
     )
-    if in_statements != len(re.findall(r'"social-messaging:\w+"', policy)):
+    if in_statements != len(re.findall(_SOCIAL_MESSAGING_ACTION, policy)):
         problems.append("a social-messaging action outside a statement with a Sid")
     for sid, statement in statements.items():
-        actions = re.findall(r'"(social-messaging:\w+)"', statement)
-        resources = re.findall(r'"(arn:[^"]*)"', statement)
-        if actions and not resources:
-            problems.append(f"{sid}: no literal resource to check")
-        for action in actions:
+        if not _allows_social_messaging(statement):
+            continue
+        resource = _resource(statement)
+        for action in re.findall(_SOCIAL_MESSAGING_ACTION, statement):
             wanted = _RESOURCE_TYPE.get(action)
             if wanted is None:
                 problems.append(f"{sid}: {action} has no resource type in this test")
-            for arn in resources:
-                if not arn.startswith(f"{_ARN_SCOPE}{wanted}/"):
-                    problems.append(f"{sid}: {action} on {arn}")
+            elif resource != _PINNED[wanted]:
+                problems.append(f"{sid}: {action} on {resource}")
     return problems
 
 
@@ -635,14 +654,17 @@ def test_every_role_that_sends_whatsapp_messages_can_check_a_template() -> None:
         assert _STATUS_ACTIONS <= granted, f"{name} sends but cannot check a template"
 
 
-def test_each_social_messaging_action_is_granted_on_its_own_resource_type() -> None:
+def test_each_social_messaging_action_is_granted_on_the_stacks_own_resource() -> None:
     """GetLinkedWhatsAppBusinessAccountPhoneNumber is authorized on
     phone-number-id only and ListWhatsAppMessageTemplates on waba only, so
-    each is a statement of its own on that type."""
+    each is a statement of its own on that type, and on the stack's own
+    resource of it: its number, and its WABA."""
     policies = _role_policies()
-    assert {n for n, body in policies.items() if "social-messaging:" in body} == set(
-        _SENDERS
-    )
+    assert {
+        name
+        for name, body in policies.items()
+        if any(_allows_social_messaging(s) for s in _statements(body).values())
+    } == set(_SENDERS)
     for name, body in policies.items():
         assert _misplaced_grants(body) == [], name
 
@@ -651,17 +673,30 @@ def test_each_social_messaging_action_is_granted_on_its_own_resource_type() -> N
 @pytest.mark.parametrize(
     ("sid", "right", "wrong"),
     [
-        ("EUMSocialTemplateStatusPhoneNumber", ":phone-number-id/*", ":waba/*"),
-        ("EUMSocialTemplateStatusWaba", ":waba/*", ":phone-number-id/*"),
+        (
+            "EUMSocialTemplateStatusPhoneNumber",
+            "local.phone_number_arn",
+            "local.waba_arn",
+        ),
+        ("EUMSocialTemplateStatusWaba", "local.waba_arn", "local.phone_number_arn"),
+        (
+            "EUMSocialTemplateStatusPhoneNumber",
+            "local.phone_number_arn",
+            f'"{_ARN_SCOPE}phone-number-id/*"',
+        ),
+        ("EUMSocialTemplateStatusWaba", "local.waba_arn", f'"{_ARN_SCOPE}waba/*"'),
     ],
+    ids=["moved-to-waba", "moved-to-phone", "any-number", "any-waba"],
 )
-def test_a_status_action_moved_to_the_other_resource_type_is_caught(
+def test_a_status_grant_off_the_stacks_resource_is_caught(
     role: str, sid: str, right: str, wrong: str
 ) -> None:
-    """The check above reads the real statements, so it is not vacuous."""
+    """The check above reads the real statements, so it is not vacuous: a
+    status action moved to the other resource type, or widened back to every
+    number or WABA of the account, fails it."""
     body = _role_policies()[role]
     statement = _statements(body)[sid]
-    assert right in statement
+    assert f"Resource = {right}" in statement
     moved = body.replace(statement, statement.replace(right, wrong))
     assert any(problem.startswith(f"{sid}: ") for problem in _misplaced_grants(moved))
 
@@ -674,13 +709,57 @@ def test_one_statement_for_both_status_actions_is_caught(role: str) -> None:
     merged = (
         '{ Sid = "EUMSocialTemplateStatus", Effect = "Allow", Action = ['
         + ", ".join(f'"{a}"' for a in sorted(_STATUS_ACTIONS))
-        + f'], Resource = ["{_ARN_SCOPE}phone-number-id/*", "{_ARN_SCOPE}waba/*"] }}'
+        + "], Resource = [local.phone_number_arn, local.waba_arn] }"
     )
     body = body.replace(statements["EUMSocialTemplateStatusPhoneNumber"], merged)
     body = body.replace(statements["EUMSocialTemplateStatusWaba"], "")
     assert sorted(_misplaced_grants(body)) == [
         "EUMSocialTemplateStatus: social-messaging:GetLinkedWhatsAppBusinessAccountPhoneNumber"
-        f" on {_ARN_SCOPE}waba/*",
+        " on [local.phone_number_arn, local.waba_arn]",
         "EUMSocialTemplateStatus: social-messaging:ListWhatsAppMessageTemplates"
-        f" on {_ARN_SCOPE}phone-number-id/*",
+        " on [local.phone_number_arn, local.waba_arn]",
     ]
+
+
+def _hcl_block(text: str, header: str) -> str:
+    """The first block of *text* whose header is *header*, braces included."""
+    start = text.index("{", text.index(header))
+    depth = 0
+    for i in range(start, len(text)):
+        depth += {"{": 1, "}": -1}.get(text[i], 0)
+        if depth == 0:
+            return text[start : i + 1]
+    raise AssertionError(f"unbalanced block {header}")
+
+
+def _local(tf: Path, name: str) -> str:
+    """The expression of local *name* in *tf*, parenthesized lines joined."""
+    text = tf.read_text()
+    match = re.search(rf"^\s*{name}\s*=\s*", text, re.MULTILINE)
+    assert match, f"no local {name} in {tf}"
+    if text[match.end()] != "(":
+        return text[match.end() : text.index("\n", match.end())].strip()
+    depth = 0
+    for i in range(match.end(), len(text)):
+        depth += {"(": 1, ")": -1}.get(text[i], 0)
+        if depth == 0:
+            return " ".join(text[match.end() : i + 1].split())
+    raise AssertionError(f"unbalanced local {name} in {tf}")
+
+
+@pytest.mark.parametrize("name", ["phone_number_arn", "waba_arn"])
+def test_the_lambda_roles_and_the_template_sync_role_name_the_same_resource(
+    name: str,
+) -> None:
+    """modules/iam and modules/templates each turn whatsapp.phone_number_id and
+    whatsapp.waba_id into an ARN. Were the copies to differ, the Lambdas would
+    check templates on another WABA than the one the deploy syncs, or the
+    sync would read another number's WABA."""
+    assert _local(IAM / "main.tf", name) == _local(TEMPLATES / "main.tf", name)
+
+
+def test_root_passes_waba_id_to_the_iam_module() -> None:
+    """The Lambda roles list templates on whatsapp.waba_id only if the root
+    hands it on; without it they would list every WABA of the account."""
+    block = _hcl_block((INFRA / "main.tf").read_text(), 'module "iam"')
+    assert re.search(r"^\s*waba_id\s*=\s*var\.waba_id\s*$", block, re.MULTILINE), block

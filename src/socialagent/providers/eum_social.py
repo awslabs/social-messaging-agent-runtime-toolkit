@@ -86,10 +86,12 @@ _LOOKUP_CONFIG = Config(
 # recipient_type is one because it decides what "to" addresses (a user or a group).
 _ENVELOPE_KEYS = frozenset({"messaging_product", "recipient_type", "to", "type"})
 
-# Key roots (under MEDIA_PREFIX) that upload_media_from_s3 accepts: where
-# voice-reply, generate-image and EUM inbound media write. Keep in step with the
-# notification role's MediaUploadSourceRead grant in modules/iam/tool-roles.tf.
-_MEDIA_UPLOAD_ROOTS = ("voice", "images", "media")
+# Key roots (under MEDIA_PREFIX) that upload_media_from_s3 accepts: the roots the
+# agent runtime writes media to (voice-reply, generate-image, project tools),
+# local.agent_media_roots in modules/iam/main.tf, which the notification role's
+# MediaUploadSourceRead grant also reads. S3 links in queued messages go
+# through this same check when the webhook sends them.
+_MEDIA_UPLOAD_ROOTS = ("voice", "images")
 
 
 class EUMSocialProvider(MessageProvider):
@@ -330,10 +332,10 @@ class EUMSocialProvider(MessageProvider):
         cross-bucket link. When no media bucket is configured the upload is
         rejected (see fail-closed below).
 
-        The allowed keys are the three roots the toolkit writes media to, under
-        the stack's ``MEDIA_PREFIX`` (empty for a dedicated per-stack bucket):
-        ``voice/`` (voice-reply), ``images/`` (generate-image), and ``media/``
-        (EUM inbound media) — the same roots the notification role may read.
+        The allowed keys are the two roots the agent runtime writes media to,
+        under the stack's ``MEDIA_PREFIX`` (empty for a dedicated per-stack
+        bucket): ``voice/`` (voice-reply) and ``images/`` (generate-image) —
+        the same roots the notification role may read.
         Anything else under the prefix (conversation data, for one) is
         rejected, as is any key outside those roots or a different bucket.
 

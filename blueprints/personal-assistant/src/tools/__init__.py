@@ -352,7 +352,9 @@ async def schedule_recurring(
     Args:
         operation: What to do each time: "reminder" sends `message` as a text;
             "invoke_agent" has you perform `message` as a task and sends the result
-            (text only, as with schedule_task). Only the operations listed under
+            (text only, as with schedule_task). An "invoke_agent" schedule's first
+            run is at least 15 minutes away; a time sooner than that starts at its
+            next occurrence, so say so. Only the operations listed under
             Registered Scheduler Operations are accepted.
         cron: Cron expression in the user's local time when `timezone` is set
             (e.g. "0 9 * * ? *" for daily at 9am), otherwise in UTC. Its year

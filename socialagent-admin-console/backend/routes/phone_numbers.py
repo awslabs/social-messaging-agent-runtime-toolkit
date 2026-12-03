@@ -172,6 +172,9 @@ def handle_bind_phone_number(_params, body):
 
     Neither mode changes the number the bot sends from (see _registry_only), so
     the response names the project config keys to set, in ``projectConfig``.
+    Both modes name ``whatsapp.waba_id``, the number's WABA, which limits the
+    stack's template sync to it; the registry does not keep it, as a deploy
+    would not update it and the number always resolves to its WABA.
 
     The bind fails closed. While any registered stack that may be on the WABA
     could not be checked (see _stacks_on_waba), it answers 502 naming those
@@ -325,10 +328,13 @@ def handle_bind_phone_number(_params, body):
         project_config = {
             "whatsapp.phone_number_id": phone_arn,
             "whatsapp.meta_phone_number_id": meta_phone_id,
+            "whatsapp.waba_id": waba_id,
             "terraform.shared_sns_topic_arn": sibling_sns,
         }
+        # The siblings share the WABA, so each one's template sync is limited
+        # to the same one.
         sibling_config = {
-            sid: {"whatsapp.meta_phone_number_id": scfg["meta_phone_number_id"]}
+            sid: {"whatsapp.meta_phone_number_id": scfg["meta_phone_number_id"], "whatsapp.waba_id": waba_id}
             for sid, scfg, _ in sibling_stacks
             if scfg.get("meta_phone_number_id")
         }
@@ -347,8 +353,9 @@ def handle_bind_phone_number(_params, body):
             "nextStep": (
                 f"{changed} The WABA's event destination was not changed. Set "
                 f"{', '.join(project_config)} in {stack_id}'s {project_file} to the values in "
-                f"projectConfig, set whatsapp.meta_phone_number_id in each sibling stack's project "
-                f"config to the value in siblingConfig, then run 'socialagent deploy' for each stack."
+                f"projectConfig, set whatsapp.meta_phone_number_id and whatsapp.waba_id in each sibling "
+                f"stack's project config to the values in siblingConfig, then run 'socialagent deploy' "
+                f"for each stack."
             ),
         })
 
@@ -383,10 +390,11 @@ def handle_bind_phone_number(_params, body):
         "mode": "exclusive_waba",
         "snsTopicArn": sns_topic,
         "eventDestinationUpdated": destination_updated,
-        "projectConfig": {"whatsapp.phone_number_id": phone_arn},
+        "projectConfig": {"whatsapp.phone_number_id": phone_arn, "whatsapp.waba_id": waba_id},
         "nextStep": (
             f"{changed} {destination} To make the bot send from this number, set "
-            f"whatsapp.phone_number_id to {phone_arn} in {project_file} and run 'socialagent deploy'."
+            f"whatsapp.phone_number_id to {phone_arn} in {project_file}, and whatsapp.waba_id to "
+            f"{waba_id} to keep its template sync on that WABA, then run 'socialagent deploy'."
         ),
     }
     if not sns_topic and not force:
@@ -577,8 +585,8 @@ def handle_unbind_phone_number(_params, body):
         "nextStep": (
             f"{changed} The WABA's event destination was not changed, so the bot keeps the number. "
             f"To stop it using the number, clear whatsapp.phone_number_id (and "
-            f"whatsapp.meta_phone_number_id and terraform.shared_sns_topic_arn, if set) in "
-            f"{project_file} and run 'socialagent deploy'."
+            f"whatsapp.meta_phone_number_id, whatsapp.waba_id and terraform.shared_sns_topic_arn, "
+            f"if set) in {project_file} and run 'socialagent deploy'."
         ),
     }
     if was_shared:
