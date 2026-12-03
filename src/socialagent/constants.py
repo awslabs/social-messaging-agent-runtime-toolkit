@@ -155,9 +155,10 @@ TRANSCRIBE_TIMEOUT: int = 90
 TRANSCRIBE_S3_PREFIX: str = "socialagent-transcribe/"
 """S3 key prefix for temporary audio files uploaded for transcription."""
 
-# Session ids of scheduled agent tasks start with this; invoke_runtime mints
-# their grants with source "scheduled", which the schedule op refuses, so a
-# scheduled task cannot create schedules of its own.
+# Runtime session ids of scheduled agent tasks start with this (runtime_session
+# builds them; personal-assistant's tools keep their own copy agent-side).
+# invoke_runtime mints their grants with source "scheduled", which the schedule
+# op refuses, so a scheduled task cannot create schedules of its own.
 SCHEDULED_SESSION_PREFIX = "scheduled-task-"
 
 AGENT_TURN_OPERATIONS: frozenset[str] = frozenset({"invoke_agent"})

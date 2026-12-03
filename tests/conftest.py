@@ -60,3 +60,21 @@ def _clear_sns_signing_key_cache():
     eum_social = sys.modules.get("socialagent.providers.eum_social")
     if eum_social is not None:
         eum_social._sns_signing_key.cache_clear()
+
+
+# The key every test builds runtime session ids with (test_runtime_session.py
+# pins the ids it gives).
+RUNTIME_SESSION_TEST_KEY = b"runtime-session-test-key-" * 2
+
+
+@pytest.fixture(autouse=True)
+def _runtime_session_key(monkeypatch):
+    """Every test builds runtime session ids with a fixed key, never Secrets Manager.
+
+    The webhook and personal-assistant's scheduler build one before every
+    agent turn, and a test that ran either would otherwise read the key from
+    AWS. test_runtime_session.py sets the cache back to None to test the read.
+    """
+    from socialagent import runtime_session  # noqa: PLC0415
+
+    monkeypatch.setattr(runtime_session, "_cached_key", RUNTIME_SESSION_TEST_KEY)

@@ -109,9 +109,10 @@ def _one_shot_timing(delay_minutes: int, at_datetime: str, timezone: str) -> dic
     return {"at": at, **({"timezone": timezone} if timezone else {})}
 
 
-# handlers/scheduler.py runs each scheduled task in an AgentCore session of its
-# own, "scheduled-task-{digits}-scheduled-{schedule_id}", and AgentCore passes
-# the session id to the runtime in a header of the request.
+# handlers/scheduler.py runs each scheduled task in an AgentCore Runtime session
+# of its own, whose id starts with "scheduled-task-" (socialagent.runtime_session),
+# and AgentCore passes the session id to the runtime in a header of the request.
+# The rest of the id is a keyed hash: it names no user.
 _SCHEDULED_TASK_SESSION = "scheduled-task-"
 
 

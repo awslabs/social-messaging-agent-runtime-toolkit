@@ -91,7 +91,7 @@ Step by step:
 1. The user sends a WhatsApp message. Meta delivers it to **EUM Social** (the WhatsApp Business API integration).
 2. EUM Social publishes the inbound event to an **SNS** topic (one SNS delivery per WABA, not per phone number).
 3. The **webhook Lambda** is subscribed to the SNS topic. It parses the event via the provider, marks the message read and sends a typing indicator (one provider call, so the user's ticks turn blue as "typing…" appears), and converts media to a text prompt (transcribing audio when a transcription bucket is configured).
-4. The webhook **invokes the AgentCore Runtime** synchronously, passing the prompt, phone, and an `socialagent` block (memory ID, session ID, actor ID, message metadata, region). The `session_id` is passed as the `runtimeSessionId` so AgentCore serializes concurrent invocations from the same user.
+4. The webhook **invokes the AgentCore Runtime** synchronously, passing the prompt, phone, and an `socialagent` block (memory ID, session ID, actor ID, message metadata, region). The webhook passes AgentCore a `runtimeSessionId` of its own, a keyed hash of the number (`socialagent.runtime_session`), so AgentCore serializes concurrent invocations from the same user and its spans and baggage carry no number. The payload's `session_id` is the AgentCore Memory session.
 5. The agent runs inside AgentCore Runtime and returns an `SocialAgentResponse(result, outbound_messages)` — the text result plus any messages the agent queued during its turn (see [In-Band vs Out-of-Band](#in-band-vs-out-of-band-notify-paths)).
 6. The webhook **drains `outbound_messages` first** (sending each via the provider directly), then sends the agent's text `result` to the user. Consecutive messages are sent `outbound_gap_seconds` apart (default 3), because WhatsApp can deliver messages sent back to back out of order; a reply with nothing queued goes out immediately. Near the end of the Lambda's time the gap is dropped, between the 1600-character chunks of a long reply too, so the remaining messages go out back to back rather than not at all. An empty `result` after queued messages is a complete reply: the queued messages go out and nothing follows them. An empty `result` gets the configured generic error when no queued message went out: nothing was queued, or every queued message failed to send or went out with an S3 link that could not be uploaded (see [Media Handling](media.md#media-stored-in-s3)). A message a tool sent with `immediate=True` went out mid-turn without the webhook, so it does not count: a turn that answers that way still ends with text.
 
@@ -218,7 +218,7 @@ async def invoke(payload, context=None) -> SocialAgentResponse:
 
 ## AgentCore Memory Session Lifecycle
 
-AgentCore Runtime sessions are **locked to the runtime version they were created with**. A session is identified by `whatsapp-session-conversation-<phone-digits>` and persists across messages from the same user.
+AgentCore Runtime sessions are **locked to the runtime version they were created with**. A runtime session is identified by `whatsapp-session-conversation-<32 letters>`, a keyed hash of the number, and persists across messages from the same user. Its conversation history is kept under a different id, the AgentCore Memory session `whatsapp-session-conversation-<phone-digits>`, so a new runtime session picks the history up where the last one left it.
 
 Two properties follow from this:
 
@@ -229,12 +229,12 @@ Two properties follow from this:
 
 ### Forcing a fresh session
 
-To start a session on the latest runtime version, force-terminate the current one:
+To start a session on the latest runtime version, force-terminate the current one. Its id cannot be built from the number by hand, so take it from the webhook's log: each turn logs it at INFO next to the masked number, `AgentCore session for +...0100: whatsapp-session-conversation-<32 letters>`, in `/aws/lambda/<env>-<project>-webhook` (a `personal-assistant` scheduled task's, `scheduled-task-<32 letters>`, in `/aws/lambda/<env>-<project>-scheduler`). In CloudWatch Logs Insights: `fields @timestamp, @message | filter @message like "AgentCore session for +...0100" | sort @timestamp desc | limit 5`, with the number's last four digits.
 
 ```bash
 AWS_PROFILE=<profile> aws bedrock-agentcore stop-runtime-session \
   --agent-runtime-arn "arn:aws:bedrock-agentcore:us-east-1:<account>:runtime/<runtime-id>" \
-  --runtime-session-id "whatsapp-session-conversation-<phone-digits>" \
+  --runtime-session-id "whatsapp-session-conversation-<the 32 letters from that line>" \
   --region us-east-1
 ```
 

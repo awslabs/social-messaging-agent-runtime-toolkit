@@ -119,6 +119,11 @@ variable "recipient_grant_key_arn" {
   type        = string
 }
 
+variable "runtime_session_key_secret_arn" {
+  description = "ARN of the Secrets Manager secret with the key of the HMAC that names each user's AgentCore Runtime session. The webhook and the scheduler Lambda get it, nothing else."
+  type        = string
+}
+
 variable "scheduler_lambda_arn_for_ops" {
   description = "Target of the schedules the notification Lambda's schedule op creates: the scheduler Lambda's ARN, empty without one. Built in the root, as the runtime's SCHEDULER_LAMBDA_ARN is: local.scheduler_lambda_arn reads the notification function's own ARN, which its environment cannot."
   type        = string
@@ -389,7 +394,11 @@ resource "aws_lambda_function" "webhook" {
       BUFFER_MAX_WAIT_SECONDS           = tostring(var.buffer_max_wait_seconds)
       BUFFER_TTL_SECONDS                = tostring(var.buffer_ttl_seconds)
       BUFFER_QUEUE_URL                  = var.message_buffering_enabled ? aws_sqs_queue.message_buffer[0].url : ""
-
+      # Only the webhook and the scheduler Lambda build a user's runtime session
+      # id (socialagent.runtime_session), so the key is not in common_env: the
+      # notification and event Lambdas may not read it, and a project event
+      # handler that starts a turn names its session itself.
+      RUNTIME_SESSION_KEY_SECRET_ARN = var.runtime_session_key_secret_arn
     })
   }
 
@@ -591,6 +600,8 @@ resource "aws_lambda_function" "scheduler" {
       SCHEDULER_LAMBDA_ARN     = local.scheduler_lambda_arn
       SCHEDULER_ROLE_ARN       = var.scheduler_role_arn
       SCHEDULER_PREFIX         = local.prefix
+      # A scheduled agent task's runtime session id, as the webhook's.
+      RUNTIME_SESSION_KEY_SECRET_ARN = var.runtime_session_key_secret_arn
     })
   }
 
@@ -648,7 +659,7 @@ output "notification_runtime_alias" {
 }
 
 # The environment of each function, for the root's plan tests
-# (tftest/recipient_grant_infra.tftest.hcl).
+# (tftest/recipient_grant_infra.tftest.hcl, tftest/runtime_session_key.tftest.hcl).
 output "environment_variables" {
   value = merge(
     {

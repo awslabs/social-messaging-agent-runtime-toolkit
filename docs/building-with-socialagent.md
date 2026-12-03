@@ -226,7 +226,7 @@ This copies `tool.py` + `skill.md` into your **project** — the nearest directo
 
 **Give each schedule handler a name of its own.** The scheduler Lambda answers `health_check` and runs `send_text`, `send_template` and `send_message` itself, before it looks up the `@app.on_schedule` handlers. A handler under one of those names never runs, and nothing warns.
 
-**Register a handler that starts an agent turn as `invoke_agent`.** The notification Lambda gives such a schedule 15 minutes' notice, but it cannot see your handlers, so it knows the operations that start a turn only by name (`AGENT_TURN_OPERATIONS`). A handler that calls `invoke_runtime` under another name gets no notice, and the agent can schedule its turns a minute apart.
+**Register a handler that starts an agent turn as `invoke_agent`.** The notification Lambda gives such a schedule 15 minutes' notice, but it cannot see your handlers, so it knows the operations that start a turn only by name (`AGENT_TURN_OPERATIONS`). A handler that calls `invoke_runtime` under another name gets no notice, and the agent can schedule its turns a minute apart. Name the turn's session with `runtime_session_id(phone, schedule_id=...)` from `socialagent.runtime_session`, as personal-assistant's handler does, so the id AgentCore records on every span holds no number.
 
 ---
 
@@ -277,11 +277,11 @@ Review the plan with `socialagent deploy --plan` before applying. If this is you
 
 **This is the most common cause of "my code change isn't showing up" confusion.** AgentCore Runtime sessions are locked to the runtime version they were created with. If a user (or your test number) already has an active session and you deploy new code, their *next* message still runs the OLD code until that session ends — even though the deploy succeeded. A session ends after 15 idle minutes, or at most 8 hours after it started, so a user who keeps writing keeps the old code for up to 8 hours. These are AgentCore Runtime's own defaults (`idleRuntimeSessionTimeout` 900 s, `maxLifetime` 28800 s), which SMART's Terraform does not override — if the service defaults change, treat this as "check current AgentCore Runtime docs," not as a fixed constant.
 
-After every deploy, before testing, force-terminate the session:
+After every deploy, before testing, force-terminate the session. Its id is a keyed hash of the number, so take it from the webhook's log group, `/aws/lambda/<env>-<project>-webhook`, where each turn logs it at INFO next to the masked number (`AgentCore session for +...0100: whatsapp-session-conversation-<32 letters>`). In CloudWatch Logs Insights: `fields @timestamp, @message | filter @message like "AgentCore session for +...0100" | sort @timestamp desc | limit 5`, with your test number's last four digits.
 ```bash
 AWS_PROFILE=<profile> aws bedrock-agentcore stop-runtime-session \
   --agent-runtime-arn "arn:aws:bedrock-agentcore:<region>:<account>:runtime/<runtime-id>" \
-  --runtime-session-id "whatsapp-session-conversation-<your-test-phone-digits>" \
+  --runtime-session-id "whatsapp-session-conversation-<the 32 letters the webhook logged>" \
   --region <region>
 ```
 If you (or your coding assistant) are debugging "the fix didn't work" and

@@ -246,6 +246,20 @@ resource "aws_iam_role_policy" "event_handler" {
           StringEquals = { "kms:EncryptionContext:socialagent:purpose" = "recipient-grant" }
         }
       }],
+      # The scheduler Lambda builds a runtime session id for each scheduled
+      # agent turn (socialagent.runtime_session). The event Lambda shares this
+      # role and builds none, so the grant holds only for calls from the
+      # scheduler function's code. Without a scheduler Lambda it names a
+      # function that does not exist, as LambdaLogs does.
+      [{
+        Sid      = "RuntimeSessionKey"
+        Effect   = "Allow"
+        Action   = ["secretsmanager:GetSecretValue"]
+        Resource = var.runtime_session_key_secret_arn
+        Condition = {
+          ArnEquals = { "lambda:SourceFunctionArn" = "arn:aws:lambda:${data.aws_region.current.id}:${data.aws_caller_identity.current.account_id}:function:${local.prefix}-scheduler" }
+        }
+      }],
       # EventContext.send_template first checks that Meta approved the
       # template (see the webhook role's EUMSocialTemplateStatus* statements in
       # main.tf).

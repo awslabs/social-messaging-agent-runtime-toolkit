@@ -44,6 +44,9 @@ _DEV_ENV: dict[str, str] = {
     "MEMORY_ID": DEV_MODE_VALUE,
     "AGENT_RUNTIME_ARN": "arn:aws:bedrock-agentcore:us-east-1:000000000000:runtime/dev",
     "PHONE_NUMBER_ID": "dev-phone-number-id",
+    # No stack secret to read: socialagent.runtime_session makes a key for the
+    # process, so a schedule handler that starts a turn still names its session.
+    "RUNTIME_SESSION_KEY_SECRET_ARN": DEV_MODE_VALUE,
 }
 
 

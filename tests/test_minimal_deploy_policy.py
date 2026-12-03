@@ -604,6 +604,36 @@ def test_deployer_can_manage_the_stack_kms_keys() -> None:
     )
 
 
+def test_deployer_can_manage_the_stack_secrets() -> None:
+    """The event API's webhook secret, the runtime session key and the project
+    secrets are created with a generated or seeded value, read back on every
+    refresh and scheduled for deletion on a destroy. None has a resource policy
+    or rotation, which would need more actions than these."""
+    secrets = [
+        _block(tf, "aws_secretsmanager_secret", name)
+        for _, tf in _terraform_files()
+        for name in re.findall(
+            r'^resource "aws_secretsmanager_secret" "(\w+)"', tf, re.M
+        )
+    ]
+    assert len(secrets) >= 3, "the stack's secrets moved"
+    for secret in secrets:
+        assert not re.search(r"^\s*policy\s*=", secret, re.M), secret
+    for _, tf in _terraform_files():
+        assert 'resource "aws_secretsmanager_secret_rotation"' not in tf
+        assert 'resource "aws_secretsmanager_secret_policy"' not in tf
+    needed = {
+        "secretsmanager:CreateSecret",
+        "secretsmanager:DescribeSecret",
+        "secretsmanager:PutSecretValue",
+        "secretsmanager:GetSecretValue",
+        "secretsmanager:DeleteSecret",
+        "secretsmanager:TagResource",
+    }
+    granted = _allowed(needed)
+    assert granted == needed, f"not granted: {sorted(needed - granted)}"
+
+
 @pytest.mark.parametrize("function", ["webhook", "scheduler", "notification"])
 def test_arn_template_supports_each_aws_partition_without_wildcards(
     function: str,

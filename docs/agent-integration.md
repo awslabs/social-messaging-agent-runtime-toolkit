@@ -75,6 +75,8 @@ Every invocation receives:
 }
 ```
 
+`session_id` and `actor_id` name the user's AgentCore Memory session. The runtime session AgentCore runs the turn in (`BedrockAgentCoreContext.get_session_id()`) is a different id, a keyed hash of the number (`whatsapp-session-conversation-<32 letters>`), so read the phone from `phone`, never from a session id.
+
 ## Strands
 
 Use `create_session_manager` to wire AgentCore Memory into Strands automatically. The session manager handles reading history and writing new turns. If any tool can send a message, run the agent inside `socialagent_notify_context()` and return its queue as the `outbound_messages` of a `SocialAgentResponse`: messages a tool sends mid-turn are then queued and delivered by the webhook after the turn, so none is written into the session between a `toolUse` and its `toolResult` (see [In-Band vs Out-of-Band Notify Paths](architecture.md#in-band-vs-out-of-band-notify-paths)). `outbound_messages` is optional: an entrypoint whose tools never send can return just the `result`, as the `minimal` blueprint's `{"result": ...}` does.

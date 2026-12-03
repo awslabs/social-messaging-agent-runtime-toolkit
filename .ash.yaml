@@ -274,7 +274,7 @@ global_settings:
     # --- infra-terraform/main.tf ---
     - rule_id: CKV2_AWS_57
       path: "infra-terraform/main.tf"
-      reason: "[DEFERRED TO PROD (rotation)] Secrets Manager automatic rotation requires a rotation Lambda / operational policy; deferred to prod."
+      reason: "[DEFERRED TO PROD (rotation)] Secrets Manager automatic rotation requires a rotation Lambda / operational policy; deferred to prod. The runtime session key is never rotated by design: a new key only starts each user one new runtime session."
     - rule_id: CKV2_AWS_61
       path: "infra-terraform/main.tf"
       reason: "[DEFERRED TO PROD (durability)] The conversation-logs bucket expires objects after 90 days and removes their noncurrent versions 30 days later; the audit-trails bucket (access logs, CloudTrail, Bedrock invocation logs) has no lifecycle rule, as its retention is a prod compliance decision."

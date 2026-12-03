@@ -92,6 +92,11 @@ variable "recipient_grant_key_arn" {
   type        = string
 }
 
+variable "runtime_session_key_secret_arn" {
+  description = "ARN of the Secrets Manager secret with the key of the HMAC that names each user's AgentCore Runtime session. The webhook and the scheduler Lambda may read it, nothing else."
+  type        = string
+}
+
 variable "message_buffering_enabled" {
   description = "Grant the webhook role DynamoDB + SQS access for inbound message buffering."
   type        = bool
@@ -334,6 +339,14 @@ resource "aws_iam_role_policy" "lambda_custom" {
         Condition = {
           StringEquals = { "kms:EncryptionContext:socialagent:purpose" = "recipient-grant" }
         }
+      }],
+      # The key that names each user's runtime session
+      # (socialagent.runtime_session), read once per cold start.
+      [{
+        Sid      = "RuntimeSessionKey"
+        Effect   = "Allow"
+        Action   = ["secretsmanager:GetSecretValue"]
+        Resource = var.runtime_session_key_secret_arn
       }],
       # The webhook sends the templates an agent turn queues. Every template
       # send first checks that Meta approved the template (EUMSocialProvider

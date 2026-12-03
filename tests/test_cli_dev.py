@@ -41,6 +41,28 @@ def test_set_dev_env_does_not_overwrite_existing(monkeypatch):
     assert os.environ["STATE_TABLE_NAME"] == "real-table"
 
 
+def test_dev_builds_runtime_session_ids_without_the_stack_key(monkeypatch):
+    """A schedule handler that starts a turn (personal-assistant's invoke_agent,
+    which under --cloud reaches the deployed runtime) names its session with a
+    key of the process: the REPL reads no secret and its ids hold no number."""
+    from socialagent import runtime_session  # noqa: PLC0415
+
+    # Set first, so monkeypatch takes back what _set_dev_env sets.
+    monkeypatch.setenv("RUNTIME_SESSION_KEY_SECRET_ARN", "")
+    monkeypatch.delenv("RUNTIME_SESSION_KEY_SECRET_ARN")
+    monkeypatch.setattr(runtime_session, "_cached_key", None)
+
+    def no_aws(*_args, **_kwargs):
+        raise AssertionError("the dev REPL read the runtime session key from AWS")
+
+    monkeypatch.setattr(runtime_session.boto3, "client", no_aws)
+    _set_dev_env()
+    assert os.environ["RUNTIME_SESSION_KEY_SECRET_ARN"] == DEV_MODE_VALUE
+    session = runtime_session.runtime_session_id("+525555550100", schedule_id="s-1")
+    assert session.startswith("scheduled-task-")
+    assert not any(c.isdigit() for c in session)
+
+
 # ── _build_payload ─────────────────────────────────────────────────────────────
 
 
