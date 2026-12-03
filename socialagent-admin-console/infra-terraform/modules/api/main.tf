@@ -80,6 +80,11 @@ locals {
   effective_registry_bucket     = local.use_shared_registry ? var.shared_runtime_bucket : aws_s3_bucket.registry[0].id
   effective_registry_bucket_arn = local.use_shared_registry ? var.shared_runtime_bucket_arn : aws_s3_bucket.registry[0].arn
   registry_prefix               = local.use_shared_registry ? "admin/registry" : ""
+  # The shared runtime bucket also holds the stacks' conversation logs, audit
+  # trails and media, so the backend reads, writes and lists only under
+  # registry_prefix there. The per-admin bucket holds the registry alone.
+  registry_object_arn     = local.use_shared_registry ? "${local.effective_registry_bucket_arn}/${local.registry_prefix}/*" : "${local.effective_registry_bucket_arn}/*"
+  registry_list_condition = { StringLike = { "s3:prefix" = ["${local.registry_prefix}/*"] } }
   # The per-admin registry bucket logs its own server access here. The backend
   # lists stacks at the bucket root, so it skips this prefix
   # (ACCESS_LOG_PREFIX in backend/shared/registry.py).
@@ -353,17 +358,35 @@ resource "aws_iam_role_policy" "backend" {
       {
         Sid      = "RegistryReadWrite"
         Effect   = "Allow"
-        Action   = ["s3:GetObject", "s3:PutObject", "s3:ListBucket"]
-        Resource = [local.effective_registry_bucket_arn, "${local.effective_registry_bucket_arn}/*"]
+        Action   = ["s3:GetObject", "s3:PutObject"]
+        Resource = [local.registry_object_arn]
+      },
+      # The for expression adds Condition only on the shared bucket: an
+      # inline conditional cannot pick between objects of different shapes.
+      merge(
+        {
+          Sid      = "RegistryList"
+          Effect   = "Allow"
+          Action   = ["s3:ListBucket"]
+          Resource = [local.effective_registry_bucket_arn]
+        },
+        { for k, v in { Condition = local.registry_list_condition } : k => v if local.use_shared_registry },
+      ),
+      {
+        Sid      = "Settings"
+        Effect   = "Allow"
+        Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem"]
+        Resource = [aws_dynamodb_table.settings.arn]
       },
       {
-        Sid    = "Settings"
-        Effect = "Allow"
-        Action = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:Scan", "dynamodb:DeleteItem"]
-        # Pinned to this account (region left wildcard — the console manages
-        # stacks across regions). Blocks cross-account scan/delete of PII in
-        # any other account's *-state table.
-        Resource = [aws_dynamodb_table.settings.arn, "arn:aws:dynamodb:*:${data.aws_caller_identity.current.account_id}:table/*-state"]
+        # A stack's state table is scanned and has single items deleted
+        # (routes/state.py). Pinned to this account (region left wildcard:
+        # the console manages stacks across regions), which blocks
+        # cross-account scan/delete of PII in another account's *-state table.
+        Sid      = "StateTables"
+        Effect   = "Allow"
+        Action   = ["dynamodb:Scan", "dynamodb:DeleteItem"]
+        Resource = ["arn:aws:dynamodb:*:${data.aws_caller_identity.current.account_id}:table/*-state"]
       },
       {
         # The per-minute health-probe counters are read back over the metrics'
@@ -395,7 +418,7 @@ resource "aws_iam_role_policy" "backend" {
         Sid      = "CloudWatchLogs"
         Effect   = "Allow"
         Action   = ["logs:FilterLogEvents"]
-        Resource = ["arn:aws:logs:*:*:log-group:/aws/lambda/*", "arn:aws:logs:*:*:log-group:/aws/bedrock/*"]
+        Resource = ["arn:aws:logs:*:${data.aws_caller_identity.current.account_id}:log-group:/aws/lambda/*", "arn:aws:logs:*:${data.aws_caller_identity.current.account_id}:log-group:/aws/bedrock/*"]
       },
       {
         Sid    = "Lambda"
@@ -412,16 +435,20 @@ resource "aws_iam_role_policy" "backend" {
         ]
       },
       {
+        # Only a stack's agent build project (routes/stacks.py): BatchGetBuilds
+        # returns a build's plaintext environment variables.
         Sid      = "CodeBuild"
         Effect   = "Allow"
         Action   = ["codebuild:ListBuildsForProject", "codebuild:BatchGetBuilds"]
-        Resource = "arn:aws:codebuild:*:*:project/*"
+        Resource = ["arn:aws:codebuild:*:${data.aws_caller_identity.current.account_id}:project/*-agent-build", "arn:aws:codebuild:*:${data.aws_caller_identity.current.account_id}:project/*-agent-zip-build"]
       },
       {
+        # The SDK client is bedrock-agentcore-control; its operations are
+        # authorized as bedrock-agentcore: actions.
         Sid      = "AgentCore"
         Effect   = "Allow"
-        Action   = ["bedrock-agentcore:GetAgentRuntime", "bedrock-agentcore:UpdateAgentRuntime", "bedrock-agentcore-control:GetAgentRuntime", "bedrock-agentcore-control:UpdateAgentRuntime"]
-        Resource = "arn:aws:bedrock-agentcore:*:*:runtime/*"
+        Action   = ["bedrock-agentcore:GetAgentRuntime", "bedrock-agentcore:UpdateAgentRuntime"]
+        Resource = "arn:aws:bedrock-agentcore:*:${data.aws_caller_identity.current.account_id}:runtime/*"
       },
       {
         Sid    = "BedrockModelLifecycle"
@@ -434,16 +461,19 @@ resource "aws_iam_role_policy" "backend" {
         ]
       },
       {
-        Sid      = "PassRoleForRuntime"
-        Effect   = "Allow"
-        Action   = ["iam:PassRole"]
-        Resource = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/*-agentcore-runtime"
+        # Restart runtime and Nuclear reset pass the runtime's own role back
+        # to UpdateAgentRuntime (routes/ops.py).
+        Sid       = "PassRoleForRuntime"
+        Effect    = "Allow"
+        Action    = ["iam:PassRole"]
+        Resource  = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/*-agentcore-runtime"
+        Condition = { StringEquals = { "iam:PassedToService" = "bedrock-agentcore.amazonaws.com" } }
       },
       {
         Sid      = "AgentCoreMemory"
         Effect   = "Allow"
-        Action   = ["bedrock-agentcore:ListEvents", "bedrock-agentcore:GetEvent", "bedrock-agentcore:DeleteEvent", "bedrock-agentcore:ListSessions", "bedrock-agentcore:ListActors"]
-        Resource = "arn:aws:bedrock-agentcore:*:*:memory/*"
+        Action   = ["bedrock-agentcore:ListEvents", "bedrock-agentcore:DeleteEvent", "bedrock-agentcore:ListSessions", "bedrock-agentcore:ListActors"]
+        Resource = "arn:aws:bedrock-agentcore:*:${data.aws_caller_identity.current.account_id}:memory/*"
       },
       {
         Sid      = "Scheduler"
