@@ -183,6 +183,23 @@ def _scheduling_section(heading: str) -> str:
     return match.group(0)
 
 
+def test_personal_assistant_interprets_pending_schedules():
+    listing = _scheduling_section("list_schedules")
+    assert "after it fires" in listing and "nothing is pending" in listing
+    assert "scheduler sent the reminder notices and scheduled-task results" in listing
+
+    text = (_PA / "src" / "skills" / "scheduling.md").read_text()
+    rule = next(line for line in text.splitlines() if "in a separate step" in line)
+    for tool in (
+        "list_schedules()",
+        "schedule_reminder",
+        "schedule_task",
+        "schedule_recurring",
+    ):
+        assert f"`{tool}`" in rule
+    assert "create call's result" in rule
+
+
 def test_personal_assistant_schedules_no_task_that_answers_in_media():
     """A scheduled task's voice note, image or interactive message never
     arrives, so the skill must not offer one and must say why."""
