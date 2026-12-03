@@ -1351,7 +1351,7 @@ requires-dist = [
     { name = "cryptography", specifier = ">=46.0.5" },
     { name = "pyyaml", specifier = ">=6.0.3" },
     { name = "rich", specifier = ">=14.3.3" },
-    { name = "tzdata", specifier = ">=2026.6" },
+    { name = "tzdata", specifier = ">=2022.6" },
 ]
 
 [package.metadata.requires-dev]
