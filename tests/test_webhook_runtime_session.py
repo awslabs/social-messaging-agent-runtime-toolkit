@@ -31,7 +31,7 @@ from socialagent.types import MessageType
 from socialagent.utils.phone import actor_id_for_phone, session_id_for_phone
 
 PHONE = "+525555550100"
-SECRET_ARN = "arn:aws:secretsmanager:us-east-1:123456789012:secret:dev-bot-runtime-session-key-AbCdEf"
+SECRET_ARN = "arn:aws:secretsmanager:us-east-1:123456789012:secret:dev-bot-runtime-session-key-AbCdEf"  # pragma: allowlist secret
 
 
 def _config(**kwargs) -> SocialAgentConfig:

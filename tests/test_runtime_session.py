@@ -32,7 +32,7 @@ PHONE = "+525555550100"
 OTHER_PHONE = "+525555550199"
 # A generated schedule id holds the number, as scheduler.schedule makes them.
 SCHEDULE_ID = "525555550100-invoke_agent-abcd1234"
-SECRET_ARN = "arn:aws:secretsmanager:us-east-1:123456789012:secret:dev-bot-runtime-session-key-AbCdEf"
+SECRET_ARN = "arn:aws:secretsmanager:us-east-1:123456789012:secret:dev-bot-runtime-session-key-AbCdEf"  # pragma: allowlist secret
 KEY = "k" * 48  # pragma: allowlist secret
 AGENTCORE_MIN, AGENTCORE_RETURNED_MAX = 33, 100
 # Written out here, apart from the module, so a change there shows.

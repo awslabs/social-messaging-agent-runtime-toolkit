@@ -192,7 +192,7 @@ run "session_key_grants" {
     state_table_arn                = "arn:aws:dynamodb:us-east-1:123456789012:table/dev-session-test-state"
     media_bucket_arn               = "arn:aws:s3:::session-test-conversation-logs"
     recipient_grant_key_arn        = "arn:aws:kms:us-east-1:123456789012:key/11111111-2222-3333-4444-555555555555"
-    runtime_session_key_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:dev-session-test-runtime-session-key-AbCdEf"
+    runtime_session_key_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:dev-session-test-runtime-session-key-AbCdEf"  # pragma: allowlist secret
   }
 
   # PassSchedulerRole names the scheduler role's ARN.
