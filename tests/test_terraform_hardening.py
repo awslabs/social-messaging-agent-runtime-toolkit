@@ -3816,7 +3816,8 @@ def test_admin_console_registry_grants_stay_under_the_shared_bucket_prefix():
     """With ``shared_runtime_bucket`` set, the registry lives under
     ``admin/registry/`` of a bucket that also holds the stacks' conversation
     logs, audit trails and media, so the role reads, writes and lists only
-    under that prefix. The per-admin bucket holds the registry alone."""
+    under that prefix. The per-admin bucket holds only the registry and its
+    own access logs."""
     tf = _code((ADMIN_API / "main.tf").read_text())
     locals_ = _block(tf, "locals")
     assert _assigned(locals_, "registry_object_arn") == (

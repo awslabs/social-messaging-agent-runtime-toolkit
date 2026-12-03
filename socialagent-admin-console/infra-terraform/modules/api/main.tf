@@ -82,7 +82,8 @@ locals {
   registry_prefix               = local.use_shared_registry ? "admin/registry" : ""
   # The shared runtime bucket also holds the stacks' conversation logs, audit
   # trails and media, so the backend reads, writes and lists only under
-  # registry_prefix there. The per-admin bucket holds the registry alone.
+  # registry_prefix there. The per-admin bucket holds only the registry and
+  # its own access logs.
   registry_object_arn     = local.use_shared_registry ? "${local.effective_registry_bucket_arn}/${local.registry_prefix}/*" : "${local.effective_registry_bucket_arn}/*"
   registry_list_condition = { StringLike = { "s3:prefix" = ["${local.registry_prefix}/*"] } }
   # The per-admin registry bucket logs its own server access here. The backend
