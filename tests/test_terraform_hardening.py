@@ -3902,6 +3902,18 @@ def test_only_the_lambdas_that_start_turns_may_read_the_runtime_session_key():
     assert condition.endswith(':function:${local.prefix}-scheduler" }'), condition
 
 
+def test_the_lambdas_name_the_runtime_session_key_once_it_has_a_value():
+    """The secret's own ARN would let a first apply give the webhook its ARN
+    before the key has a value, failing turns until it does; the version's
+    secret_id is the same ARN and makes the Lambdas wait. The tftests cannot
+    tell the two apart, since both plan to one placeholder ARN."""
+    root = _code((INFRA / "main.tf").read_text())
+    assert (
+        _assigned(_block(root, 'module "lambdas"'), "runtime_session_key_secret_arn")
+        == "aws_secretsmanager_secret_version.runtime_session_key.secret_id"
+    )
+
+
 def test_runtime_role_allows_no_keyless_state_calls():
     """Scan, PartiQL and ConditionCheckItem stay ungranted on the runtime role,
     so the only DynamoDB calls it can make are the keyed ones its state Denies

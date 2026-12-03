@@ -564,8 +564,11 @@ module "lambdas" {
   agent_runtime_arn       = module.runtime.runtime_arn
   scheduler_role_arn      = module.iam.scheduler_role_arn
   recipient_grant_key_arn = aws_kms_key.recipient_grant.arn
-  # The webhook and the scheduler Lambda only (see modules/lambdas).
-  runtime_session_key_secret_arn = aws_secretsmanager_secret.runtime_session_key.arn
+  # The webhook and the scheduler Lambda only (see modules/lambdas). Naming
+  # the version keeps a first apply from giving either Lambda the ARN before
+  # the key has a value. Its secret_id is the secret's ARN; its arn is
+  # deprecated, and 6.37, the lowest versions.tf allows, has no secret_arn.
+  runtime_session_key_secret_arn = aws_secretsmanager_secret_version.runtime_session_key.secret_id
   # The schedule op's target, the runtime's SCHEDULER_LAMBDA_ARN above. Root
   # data sources are known at plan; the module's are deferred by depends_on.
   scheduler_lambda_arn_for_ops = var.enable_scheduler_lambda ? "arn:aws:lambda:${local.region}:${local.account_id}:function:${local.prefix}-scheduler" : ""

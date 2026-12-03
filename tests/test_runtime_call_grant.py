@@ -112,7 +112,20 @@ def test_the_hashed_session_ids_get_the_grant_source_of_their_kind(
     assert verify_grant(grant, phone=PHONE, kms_client=kms)["src"] == source
 
 
-def test_each_try_logs_the_session_an_operator_stops(wired, caplog):
+@pytest.fixture
+def plain_records():
+    """Records as the call site writes them, with no masking factory.
+
+    Importing ``socialagent`` installed one for the whole run, and it would cut
+    a number in the line whatever invoke_runtime passed.
+    """
+    installed = logging.getLogRecordFactory()
+    logging.setLogRecordFactory(logging.LogRecord)
+    yield
+    logging.setLogRecordFactory(installed)
+
+
+def test_each_try_logs_the_session_an_operator_stops(wired, caplog, plain_records):
     """The id holds no number, so the line names it whole beside the masked
     phone, and stop-runtime-session takes it from there."""
     session = runtime_session_id(PHONE)
@@ -120,6 +133,22 @@ def test_each_try_logs_the_session_an_operator_stops(wired, caplog):
         runtime_call.invoke_runtime(RUNTIME_ARN, session, _payload(), "us-east-1")
     assert f"AgentCore session for +...0100: {session}" in caplog.messages
     assert "5550100" not in caplog.text
+
+
+def test_a_session_id_that_holds_a_number_is_logged_cut(wired, caplog, plain_records):
+    """An event handler names its turn's session itself, so the line masks the
+    id as well: one built from the number logs only its last four digits, and
+    AgentCore still gets it as passed."""
+    runtime, _, _ = wired
+    session = "order-followup-525555550100-session"
+    with caplog.at_level(logging.INFO, logger=runtime_call.__name__):
+        runtime_call.invoke_runtime(RUNTIME_ARN, session, _payload(), "us-east-1")
+    assert (
+        "AgentCore session for +...0100: order-followup-...0100-session"
+        in caplog.messages
+    )
+    assert "5550100" not in caplog.text
+    assert runtime.calls[-1]["runtimeSessionId"] == session
 
 
 def test_grant_source_keyword(wired):

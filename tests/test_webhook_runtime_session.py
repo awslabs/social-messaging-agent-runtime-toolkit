@@ -7,8 +7,9 @@ AgentCore records the ``runtimeSessionId`` on every span of the turn and in the
 baggage of the agent's AWS calls, so the webhook passes the keyed hash from
 ``socialagent.runtime_session``. The payload's AgentCore Memory session and
 actor ids stay as they were: they key the conversation history and the admin
-console. A webhook that cannot read the key answers with the generic error and
-starts no turn.
+console. A webhook that cannot read the key answers with the generic error,
+starts no turn, and logs that it could not read the key, not an AgentCore
+failure.
 """
 
 from __future__ import annotations
@@ -132,10 +133,34 @@ def test_a_webhook_without_the_key_answers_with_the_generic_error(
     provider.send_text.assert_awaited_once_with(PHONE, DEFAULT_ERRORS["generic"])
 
 
+def test_an_unread_key_is_logged_as_the_key_not_as_agentcore(unread_key, caplog):
+    """The turn never reached AgentCore, so the line must not send on-call
+    there: it names the key, with the read's failure in its traceback."""
+    unread_key.get_secret_value.side_effect = ClientError(
+        {"Error": {"Code": "AccessDeniedException", "Message": "denied"}},
+        "GetSecretValue",
+    )
+    provider = _provider()
+    with caplog.at_level(logging.INFO):
+        invoke = _turn(provider)
+
+    invoke.assert_not_called()
+    provider.send_text.assert_awaited_once_with(PHONE, DEFAULT_ERRORS["generic"])
+    provider.send_message.assert_not_awaited()
+    [record] = [
+        r for r in caplog.records if r.getMessage().startswith("Runtime session key")
+    ]
+    assert record.getMessage() == "Runtime session key unavailable for +...0100"
+    assert record.levelno == logging.ERROR
+    assert "RuntimeSessionKeyError" in (record.exc_text or "")
+    assert "AccessDeniedException" in (record.exc_text or "")
+    assert "AgentCore invocation failed" not in caplog.text
+
+
 def test_a_throttled_key_read_is_not_read_as_agentcore_throttling(unread_key, caplog):
-    """The webhook picks its reply by the error's text, so a Secrets Manager
-    ThrottlingException must not send the "too many messages" reply, which
-    tells the user AgentCore is busy."""
+    """The webhook picks its reply to AgentCore's errors by their text, so a
+    Secrets Manager ThrottlingException, the key's failure, must not send the
+    "too many messages" reply, which tells the user AgentCore is busy."""
     unread_key.get_secret_value.side_effect = ClientError(
         {"Error": {"Code": "ThrottlingException", "Message": f"slow down {PHONE}"}},
         "GetSecretValue",

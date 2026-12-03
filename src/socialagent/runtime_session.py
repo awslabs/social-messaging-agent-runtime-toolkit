@@ -92,8 +92,10 @@ def _read_key() -> bytes:
         )
         key = client.get_secret_value(SecretId=secret_arn)["SecretString"]
     except Exception as exc:  # noqa: BLE001 - every failure means no turn
-        # The type only: a ClientError's text carries codes such as
-        # ThrottlingException, which the webhook reads as AgentCore's.
+        # The type only, with the cause chained for the traceback: a
+        # ClientError's text carries codes such as ThrottlingException, which
+        # a caller that picks its reply by the text, as the webhook does for
+        # AgentCore's errors, would misread.
         raise RuntimeSessionKeyError(
             f"the runtime session key could not be read ({type(exc).__name__})"
         ) from exc

@@ -147,10 +147,11 @@ def invoke_runtime(
     agent's AWS calls, so it must not hold the number. The webhook and a
     schedule handler pass ``runtime_session.runtime_session_id(...)``. The
     deployed event Lambda may not read that function's key, so an event
-    handler passes an id of its own, with no number in it and at least the 33
-    characters AgentCore requires: ``socialagent dev`` gives every handler a
-    key, so ``runtime_session_id`` works in an event handler there and raises
-    ``RuntimeSessionKeyError`` once deployed.
+    handler passes an id of its own: at least the 33 characters AgentCore
+    requires, with no number in it and no other run of five or more digits,
+    which the log line below would cut. ``socialagent dev`` gives every
+    handler a key, so ``runtime_session_id`` works in an event handler there
+    and raises ``RuntimeSessionKeyError`` once deployed.
 
     Sends a copy of *payload* with a recipient grant for its ``phone`` in
     ``socialagent.grant``. ``grant_source`` is ``"scheduled"`` for a turn no
@@ -161,12 +162,13 @@ def invoke_runtime(
     started = time.monotonic()
     payload = _with_grant(payload, session_id, grant_source)
     phone = payload.get("phone")
-    # The id holds no number (runtime_session), so an operator takes it from
-    # this line to stop-runtime-session.
+    # An operator takes the id from this line to stop-runtime-session. Ours
+    # hold no digit (runtime_session), so masking leaves them whole; it cuts
+    # an id an event handler built from the number.
     logger.info(
         "AgentCore session for %s: %s",
         mask_phone(phone if isinstance(phone, str) else None),
-        session_id,
+        mask_phone(session_id),
     )
     # Whole seconds only: a mint under a second costs the caller's reserve
     # nothing measurable, and the wait stays the one call_runtime chose.

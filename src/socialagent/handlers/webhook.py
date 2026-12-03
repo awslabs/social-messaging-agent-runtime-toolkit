@@ -35,7 +35,7 @@ from socialagent.providers.utils import (
     interactive_reply_prompt,
     reaction_prompt,
 )
-from socialagent.runtime_session import runtime_session_id
+from socialagent.runtime_session import RuntimeSessionKeyError, runtime_session_id
 from socialagent.types import InboundMessage, MessageType, OutboundMessage, StatusUpdate
 from socialagent.utils.phone import (
     actor_id_for_phone,
@@ -395,6 +395,12 @@ async def _invoke_and_respond(
         logger.warning("AgentCore did not answer in time for %s", mask_phone(phone))
         outbound = []
         response_text = errors["timeout"]
+    except RuntimeSessionKeyError:
+        # The turn never reached AgentCore: the line points on-call at the
+        # key's secret, and the traceback says why it could not be read.
+        logger.exception("Runtime session key unavailable for %s", mask_phone(phone))
+        outbound = []
+        response_text = errors["generic"]
     except Exception as exc:
         err = str(exc)
         outbound = []
