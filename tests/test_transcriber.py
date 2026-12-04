@@ -188,12 +188,54 @@ def test_do_transcribe_raises_on_timeout():
         patch(
             "socialagent.media.transcriber.boto3.client", side_effect=[s3, transcribe]
         ),
-        patch("socialagent.media.transcriber.time.monotonic", side_effect=[0, 0, 999]),
+        patch(
+            "socialagent.media.transcriber.time.monotonic", side_effect=[0, 0, 999, 999]
+        ),
         pytest.raises(RuntimeError, match="timed out"),
     ):
         _do_transcribe(
             b"audio", "audio/ogg", "my-bucket", "us-east-1", poll_interval=0, timeout=1
         )
+
+
+def test_do_transcribe_does_not_poll_after_wait_budget_is_exhausted():
+    s3, transcribe, transcript_json = _make_clients(["IN_PROGRESS", "COMPLETED"])
+    now = 0.0
+
+    def sleep(seconds):
+        nonlocal now
+        now += seconds
+
+    with (
+        patch(
+            "socialagent.media.transcriber.boto3.client", side_effect=[s3, transcribe]
+        ),
+        patch("socialagent.media.transcriber.time") as clock,
+        patch(
+            "socialagent.media.transcriber.urllib.request.urlopen"
+        ) as open_transcript,
+    ):
+        clock.monotonic.side_effect = lambda: now
+        clock.sleep.side_effect = sleep
+        open_transcript.return_value.__enter__.return_value.read.return_value = (
+            transcript_json
+        )
+
+        with pytest.raises(RuntimeError, match="timed out after 1s"):
+            _do_transcribe(
+                b"audio",
+                "audio/ogg",
+                "my-bucket",
+                "us-east-1",
+                poll_interval=2,
+                timeout=1,
+            )
+
+    clock.sleep.assert_called_once_with(1)
+    transcribe.get_transcription_job.assert_called_once()
+    open_transcript.assert_not_called()
+    s3.delete_object.assert_called_once()
+    transcribe.delete_transcription_job.assert_called_once()
 
 
 def test_do_transcribe_cleanup_runs_even_on_failure():

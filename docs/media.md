@@ -33,7 +33,7 @@ To enable audio transcription, set the `TRANSCRIPTION_BUCKET` environment variab
 1. Download the audio from EUM Social
 2. Upload it to `s3://{bucket}/[{prefix}/]socialagent-transcribe/{job-id}`, where `prefix` is `TRANSCRIPTION_PREFIX` when set
 3. Start an Amazon Transcribe job with automatic language identification
-4. Poll until complete (default timeout: 90 seconds)
+4. Poll until complete or until the polling deadline (90 seconds by default). A new poll can start only before the deadline. A status request already in flight can finish after it.
 5. Return the transcript text
 6. Clean up the S3 object and Transcribe job (the bucket keeps a copy of the audio for a while: see [How long media stays in S3](#how-long-media-stays-in-s3))
 

@@ -104,7 +104,7 @@ def _do_transcribe(
 
         # 3. Poll
         deadline = time.monotonic() + timeout
-        while True:
+        while time.monotonic() < deadline:
             resp = transcribe.get_transcription_job(TranscriptionJobName=job_id)
             status = resp["TranscriptionJob"]["TranscriptionJobStatus"]
             if status == "COMPLETED":
@@ -112,9 +112,11 @@ def _do_transcribe(
             if status == "FAILED":
                 reason = resp["TranscriptionJob"].get("FailureReason", "unknown")
                 raise RuntimeError(f"Transcription job failed: {reason}")
-            if time.monotonic() > deadline:
-                raise RuntimeError(f"Transcription job timed out after {timeout}s")
-            time.sleep(poll_interval)
+            remaining = deadline - time.monotonic()
+            if remaining > 0:
+                time.sleep(min(poll_interval, remaining))
+        else:
+            raise RuntimeError(f"Transcription job timed out after {timeout}s")
 
         # 4. Fetch transcript
         transcript_uri = resp["TranscriptionJob"]["Transcript"]["TranscriptFileUri"]
