@@ -158,3 +158,5 @@ socialagent config sync --env dev      # Copy a deployed stack's Terraform outpu
 socialagent config show --env dev      # Display current config
 socialagent config tfvars --env dev    # Print the Terraform variables it generates
 ```
+
+`config sync` stops with an error if Terraform returns invalid output. It leaves the YAML untouched and omits the raw output from the error because it can contain sensitive values.

@@ -297,6 +297,41 @@ def test_config_sync_fails_when_stack_not_deployed(
     assert cfg_path.read_text() == before
 
 
+@pytest.mark.parametrize(
+    "outputs_json",
+    [
+        "unexpected output: private-value",
+        '["private-value"]',
+        '{"runtime_arn": null}',
+        '{"runtime_arn": {"value": "arn:aws:bedrock-agentcore:us-east-1:111122223333:runtime/r-1"},'
+        ' "memory_id": {"unexpected_key": "private-value"}}',
+    ],
+)
+def test_config_sync_reports_invalid_terraform_output(
+    project, tmp_path, monkeypatch, capsys, outputs_json
+):
+    cmd_config(_args("init"), _parser())
+    capsys.readouterr()
+    cfg_path = find_config(project, "dev")
+    before = cfg_path.read_text()
+    tf_dir = tmp_path / "infra-terraform"
+    tf_dir.mkdir()
+    (tf_dir / "main.tf").write_text("# fixture\n")
+    bin_dir = tmp_path / "bin"
+    _write_fake_terraform(bin_dir, outputs_json)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+
+    with pytest.raises(SystemExit) as exc:
+        cmd_config(_args("sync", tf_dir=str(tf_dir)), _parser())
+
+    assert exc.value.code == 1
+    error = capsys.readouterr().err
+    assert "could not sync outputs" in error
+    assert "terraform output -json" in error
+    assert "private-value" not in error
+    assert cfg_path.read_text() == before
+
+
 def test_populate_outputs_raises_on_missing_terraform(tmp_path, monkeypatch):
     """A machine without terraform gets a clear error, not a silent no-op."""
     monkeypatch.setenv("PATH", str(tmp_path / "empty-bin"))

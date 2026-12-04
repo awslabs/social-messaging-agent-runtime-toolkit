@@ -144,9 +144,9 @@ def populate_outputs(
 
     Raises:
         TerraformOutputError: terraform is missing, the workspace cannot be
-            selected, or ``terraform output`` fails. The caller must fail on
-            this: a sync that silently keeps stale outputs lets ``dev --cloud``
-            talk to the wrong stack.
+            selected, or ``terraform output`` fails or returns invalid data.
+            The caller must fail on this: a sync that silently keeps stale
+            outputs lets ``dev --cloud`` talk to the wrong stack.
     """
     try:
         runner(
@@ -163,8 +163,21 @@ def populate_outputs(
             ) from e
         raise TerraformOutputError(f"{e} (in {tf_dir})") from e
 
-    raw = json.loads(result.stdout)
-    outputs = {k: v["value"] for k, v in raw.items() if "value" in v}
+    # Terraform outputs may contain sensitive values. Report the failure
+    # without including its raw stdout.
+    try:
+        raw = json.loads(result.stdout)
+    except json.JSONDecodeError as exc:
+        raise TerraformOutputError(
+            f"terraform output -json returned invalid JSON for workspace {env!r}"
+        ) from exc
+    if not isinstance(raw, dict) or any(
+        not isinstance(entry, dict) or "value" not in entry for entry in raw.values()
+    ):
+        raise TerraformOutputError(
+            f"terraform output -json returned an unexpected output format for workspace {env!r}"
+        )
+    outputs = {name: entry["value"] for name, entry in raw.items()}
 
     config["outputs"] = {
         "runtime_arn": outputs.get("runtime_arn", ""),
