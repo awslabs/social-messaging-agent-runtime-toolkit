@@ -7,8 +7,10 @@ name: Merge gate
 # merge until one of the merge-gate environment's required reviewers signs off
 # on its head commit. Each push starts a new run, so a
 # sign-off never covers a commit pushed after it. A sign-off does not count when
-# it comes from the pull request's author or from whoever started the run, or
-# when its comment does not name the head commit's full SHA.
+# it comes from the pull request's author, from the author, committer or a
+# Co-authored-by user of one of its commits as GitHub links them to accounts, or
+# from whoever started the run, or when its comment does not name the head
+# commit's full SHA.
 #
 # The required check is the merge-gate commit status. The first job sets it to
 # pending on the head commit and the last job sets the result, so it exists for
@@ -23,7 +25,7 @@ name: Merge gate
 # outside contributor's run needs no approval before it reports. That is safe
 # only while no job checks out, builds or runs the pull request's code or puts
 # its text in a shell command: the jobs below read the pull request's files and
-# this run's approvals from the API, and nothing else.
+# commits and this run's approvals from the API, and nothing else.
 on:
   pull_request_target: # zizmor: ignore[dangerous-triggers] reads metadata from the API only, never checks out the pull request
     types: [opened, synchronize, reopened]
@@ -106,7 +108,8 @@ jobs:
   # Waits for a sign-off in the merge-gate environment, which only its required
   # reviewers can give and which stops the person who started this run from
   # giving it. Its step runs only after the sign-off and checks every approval
-  # on the run against the rules at the top.
+  # on the run against the rules at the top, reading the pull request's commits
+  # to find their authors, committers and Co-authored-by users.
   approval:
     name: merge-gate-approval
     needs: paths
@@ -115,16 +118,77 @@ jobs:
     timeout-minutes: 5
     permissions:
       actions: read
+      contents: read
+      pull-requests: read
     environment: merge-gate
     steps:
       - env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
           RUN_ID: ${{ github.run_id }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
           ACTOR: ${{ github.actor }}
           TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+          # authors lists the git author first, then each Co-authored-by
+          # trailer, with the account GitHub links to its email (null if none).
+          QUERY: |
+            query($owner: String!, $name: String!, $number: Int!, $endCursor: String) {
+              repository(owner: $owner, name: $name) {
+                pullRequest(number: $number) {
+                  headRefOid
+                  commits(first: 100, after: $endCursor) {
+                    totalCount
+                    pageInfo { hasNextPage endCursor }
+                    nodes {
+                      commit {
+                        committer { email user { login } }
+                        authors(first: 25) { totalCount nodes { email user { login } } }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          # The filters below decide a sign-off; tests/test_merge_gate_workflow.py
+          # runs them on sample data.
+          # From the pages of commits: why they cannot be trusted to be
+          # complete, or "" when every commit and every author was listed.
+          INCOMPLETE: >-
+            if length == 0 then "Could not read the pull request's commits"
+            elif (map(.headRefOid) | unique) != [$sha]
+            then "The pull request has a newer head commit; the run for that commit decides."
+            elif (.[0].commits.totalCount | type) != "number"
+                 or .[0].commits.totalCount >= 250
+                 or (map(.commits.nodes | length) | add) != .[0].commits.totalCount
+            then "Could not list every commit; a pull request with 250 or more commits cannot pass"
+            elif any(.[].commits.nodes[].commit.authors;
+                     (.totalCount | type) != "number" or .totalCount > (.nodes | length))
+            then "Could not list every author of a commit; one with more than 25 authors cannot pass"
+            else "" end
+          # From the pages of commits: the logins that may not sign off.
+          NOT_ELIGIBLE: >-
+            [$author, $actor, $triggering,
+             (.[].commits.nodes[].commit | .authors.nodes[].user.login, .committer.user.login)]
+            | map(select(. != null and . != "") | ascii_downcase) | unique
+          # From this run's approvals: who signed off but may not, or whose
+          # comment does not name the head commit's full SHA.
+          REFUSALS: >-
+            [.[] | select(.state == "approved")
+             | select(((.user.login | ascii_downcase) as $login | $own[0] | any(. == $login))
+                      or ((.comment // "") | ascii_downcase | contains($sha) | not))
+             | .user.login]
+            | unique | join(",")
+          # From the pages of commits: author, committer and Co-authored-by
+          # emails linked to no account, which the check cannot refuse. GitHub's
+          # own committer on merge and web-edit commits and bots are left out.
+          UNLINKED: >-
+            [.[].commits.nodes[].commit | (.authors.nodes[], .committer)
+             | select(.user == null) | .email // ""
+             | select(. != "" and . != "noreply@github.com"
+                      and (endswith("[bot]@users.noreply.github.com") | not))]
+            | unique | .[]
         run: |
           set -euo pipefail
           gh api "repos/$REPO/actions/runs/$RUN_ID/approvals" > "$RUNNER_TEMP/approvals.json"
@@ -132,19 +196,36 @@ jobs:
             echo "::error::No sign-off is recorded on this run"
             exit 1
           fi
-          refused=$(jq -r --arg sha "$HEAD_SHA" \
-            --arg author "$PR_AUTHOR" --arg actor "$ACTOR" --arg triggering "$TRIGGERING_ACTOR" '
-            ([$author, $actor, $triggering] | map(ascii_downcase)) as $own
-            | [.[] | select(.state == "approved")
-               | select(((.user.login | ascii_downcase) as $login | $own | any(. == $login))
-                        or ((.comment // "") | ascii_downcase | contains($sha) | not))
-               | .user.login]
-            | unique | join(",")' "$RUNNER_TEMP/approvals.json")
+          pages="$RUNNER_TEMP/commits.jsonl"
+          gh api graphql --paginate -f owner="${REPO%/*}" -f name="${REPO#*/}" -F number="$PR" -f query="$QUERY" \
+            --jq '.data.repository.pullRequest | {headRefOid, commits: {totalCount: .commits.totalCount, nodes: .commits.nodes}} | tojson' > "$pages"
+          # The API lists at most 250 commits; past that the gate cannot see them all.
+          gap=$(jq -rs --arg sha "$HEAD_SHA" "$INCOMPLETE" "$pages")
+          if [ -n "$gap" ]; then
+            echo "::error::$gap"
+            exit 1
+          fi
+          jq -s --arg author "$PR_AUTHOR" --arg actor "$ACTOR" --arg triggering "$TRIGGERING_ACTOR" \
+            "$NOT_ELIGIBLE" "$pages" > "$RUNNER_TEMP/not-eligible.json"
+          refused=$(jq -r --slurpfile own "$RUNNER_TEMP/not-eligible.json" --arg sha "$HEAD_SHA" \
+            "$REFUSALS" "$RUNNER_TEMP/approvals.json")
           if [ -n "$refused" ]; then
-            echo "::error::Refused the sign-off from $refused: it must come from a reviewer who neither opened the pull request nor started this run, with a comment that names $HEAD_SHA. Push a commit or close and reopen the pull request for a new run."
+            echo "::error::Refused the sign-off from $refused: it must come from a reviewer who did not open, author, commit or co-author the pull request and did not start this run, with a comment that names $HEAD_SHA. Ask another maintainer to sign off, after a push or a close and reopen starts a new run."
             exit 1
           fi
           echo "Signed off for $HEAD_SHA by $(jq -r '[.[] | select(.state == "approved") | .user.login] | unique | join(",")' "$RUNNER_TEMP/approvals.json")"
+          # For the maintainer who approves the pull request: the emails the
+          # check could not tie to an account. Only these characters reach the
+          # summary.
+          jq -rs "$UNLINKED" "$pages" | LC_ALL=C tr -cd 'A-Za-z0-9@._+\n-' > "$RUNNER_TEMP/unlinked.txt"
+          if [ -s "$RUNNER_TEMP/unlinked.txt" ]; then
+            {
+              echo "Commit authors and committers with no linked GitHub account:"
+              echo '```'
+              cat "$RUNNER_TEMP/unlinked.txt"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
 
   # Sets the merge-gate status to the result, and fails unless the files were
   # classified and, for a gated change, the sign-off passed. A cancelled or

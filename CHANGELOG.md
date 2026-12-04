@@ -6,7 +6,7 @@ All notable changes to SMART, the Social Messaging Agent Runtime Toolkit, are re
 
 ### Changed
 
-- A pull request into `main` that changes the SDK, the agent runtime, the blueprints, the recipes, `scripts/`, the admin console's backend, the build, a dependency, the infrastructure, `.github/` or the threat model needs a maintainer's sign-off on its head commit, the required `merge-gate` check, before it merges. `main` and release branches also require the pull request to be up to date with its base, an approval of its most recent push, and a merge commit.
+- A pull request into `main` that changes the SDK, the agent runtime, the blueprints, the recipes, `scripts/`, the admin console's backend, the build, a dependency, the infrastructure, `.github/` or the threat model needs a sign-off on its head commit from a maintainer who did not write it, the required `merge-gate` check, before it merges. `main` and release branches also require the pull request to be up to date with its base, an approval of its most recent push, and a merge commit.
 
 ## [2026.12.0] - 2026-12-01
 
