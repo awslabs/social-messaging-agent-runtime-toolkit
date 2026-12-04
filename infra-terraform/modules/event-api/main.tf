@@ -214,6 +214,10 @@ resource "aws_api_gateway_integration" "sns" {
 
   request_parameters = { "integration.request.header.Content-Type" = "'application/x-www-form-urlencoded'" }
   request_templates  = { "application/json" = "Action=Publish&TopicArn=$util.urlEncode('${aws_sns_topic.events.arn}')&Message=$util.urlEncode($input.body)" }
+  # Events are JSON and application/json is the only template, so API Gateway
+  # answers 415 to any other Content-Type. A request with no Content-Type is
+  # read as application/json.
+  passthrough_behavior = "NEVER"
 }
 
 resource "aws_api_gateway_method_response" "ok" {

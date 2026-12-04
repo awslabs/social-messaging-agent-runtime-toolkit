@@ -63,7 +63,7 @@ curl -X POST https://your-api-id.execute-api.us-east-1.amazonaws.com/dev/events 
   }'
 ```
 
-Returns `400` if no handler is registered for the `event_type`.
+The body is JSON: a request whose `Content-Type` is not `application/json` gets `415`, and one with no `Content-Type` is read as JSON. Returns `400` if no handler is registered for the `event_type`.
 
 ## EventContext API
 
