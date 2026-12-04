@@ -705,3 +705,20 @@ async def test_cancel_schedule_of_an_id_the_agent_would_refuse_deletes_one_name(
     # A 50-character prefix leaves the agent side no room for the owner.
     deleted = await _deleted_names("525555550100-reminder", "p" * 50)
     assert len(deleted) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("schedule_id", "expected"),
+    [
+        ("dev-bot", ["dev-bot-dev-bot"]),
+        ("dev-bot-foo", ["dev-bot-dev-bot-foo"]),
+    ],
+    ids=["the-prefix-itself", "already-prefixed-without-an-owner"],
+)
+async def test_cancel_schedule_leaves_a_name_the_agent_could_not_have_made(
+    schedule_id, expected
+):
+    """The agent side reads ``dev-bot-foo`` as already prefixed; without an
+    owner that name is the handler's schedule for id ``foo``, not the agent's."""
+    assert await _deleted_names(schedule_id, "dev-bot") == expected
