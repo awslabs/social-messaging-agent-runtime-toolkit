@@ -1492,6 +1492,23 @@ def test_the_record_factory_cuts_a_number_glued_to_a_letter(
             f"tel1{DIGITS}00000000-1234-1234-1234-123456789012",
             "tel...0000-1234-1234-1234-...9012",
         ),
+        ("bad1111111111111111", "bad...1111"),
+        (
+            "00000000-1234-1234-1234-525555550100x",
+            "...0000-1234-1234-1234-...0100x",
+        ),
+        (
+            "x1-67891234-abc123def4567890abcdef12",
+            "x1-...1234-abc123def4567890abcdef12",
+        ),
+        (
+            "1-67891234-abc123def4567890abcdef12x",
+            "1-...1234-abc123def...7890abcdef12x",
+        ),
+        (
+            "id 52555555-0100-1234-1234-123456789012 ok",
+            "id 52555555-0100-1234-1234-123456789012 ok",
+        ),
     ],
     ids=[
         "url-encoded-15-digit-number",
@@ -1499,12 +1516,19 @@ def test_the_record_factory_cuts_a_number_glued_to_a_letter(
         "hex-word-not-at-a-boundary-start",
         "hex-word-not-at-a-boundary-end",
         "uuid-shape-glued-to-a-number",
+        "hex-word-of-19",
+        "uuid-shape-glued-after",
+        "trace-id-glued-before",
+        "trace-id-glued-after",
+        "kept-id-starting-with-a-digit-run",
     ],
 )
 def test_the_kept_id_rule_holds_at_its_edges(mask, text, expected):
     """Each edge of ``_KEPT_ID`` that, moved, would keep a number whole: the
-    20-character minimum (``%2B`` and 15 digits is 17), the letter a hex token
-    needs, its word boundaries, and the bounds of the UUID form."""
+    20-character minimum (``%2B`` and 15 digits is 17; a 19-character word),
+    the letter a hex token needs, its word boundaries, and both bounds of the
+    UUID and trace-id forms; and a kept id whose first run starts it, which an
+    off-by-one in finding the run's id would cut."""
     assert mask(text) == expected
 
 

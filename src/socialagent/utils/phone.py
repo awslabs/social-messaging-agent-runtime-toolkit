@@ -5,8 +5,8 @@
 Phone number normalization and ID derivation utilities.
 """
 
-import logging
 import bisect
+import logging
 import re
 import traceback
 

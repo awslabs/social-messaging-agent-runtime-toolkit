@@ -5,8 +5,8 @@
 Phone number normalization and ID derivation for socialagent-runtime.
 """
 
-import logging
 import bisect
+import logging
 import re
 import traceback
 
