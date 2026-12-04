@@ -45,31 +45,38 @@ _PATH_FIELDS = {
 _VARIABLE_RE = re.compile(r'^variable\s+"(\w+)"\s*\{(.*?)^\}', re.S | re.M)
 
 
+def _tf_files(tf_dir: Path) -> list[Path]:
+    """Return every ``*.tf`` file directly in *tf_dir*, sorted by filename."""
+    return sorted(tf_dir.glob("*.tf"))
+
+
 def terraform_variables(tf_dir: Path) -> dict[str, bool]:
-    """Map each variable in ``tf_dir/variables.tf`` to whether it is required."""
-    text = (tf_dir / "variables.tf").read_text()
-    return {
-        name: re.search(r"^\s*default\s*=", body, re.M) is None
-        for name, body in _VARIABLE_RE.findall(text)
-    }
+    """Map each variable in ``*.tf`` files under *tf_dir* to whether it is required."""
+    variables: dict[str, bool] = {}
+    for tf_file in _tf_files(tf_dir):
+        text = tf_file.read_text(encoding="utf-8")
+        for name, body in _VARIABLE_RE.findall(text):
+            variables[name] = re.search(r"^\s*default\s*=", body, re.M) is None
+    return variables
 
 
 def variable_default(tf_dir: Path, name: str) -> str | None:
-    """The ``default = ...`` of *name* in ``tf_dir/variables.tf`` as written.
+    """The ``default = ...`` of *name* in ``*.tf`` files under *tf_dir* as written.
 
     ``None`` when the variable is absent or has no default (so is required).
     Only the text on the ``default`` line is returned, which is the whole value
     for a bool, number or string; a multi-line map or list reads as its opening
     bracket.
     """
-    text = (tf_dir / "variables.tf").read_text()
-    for found, body in _VARIABLE_RE.findall(text):
-        if found == name:
-            match = re.search(r"^\s*default\s*=\s*(.+?)\s*$", body, re.M)
-            if not match:
-                return None
-            # a trailing comment is not part of the value
-            return re.sub(r"\s*(#|//).*$", "", match.group(1))
+    for tf_file in _tf_files(tf_dir):
+        text = tf_file.read_text(encoding="utf-8")
+        for found, body in _VARIABLE_RE.findall(text):
+            if found == name:
+                match = re.search(r"^\s*default\s*=\s*(.+?)\s*$", body, re.M)
+                if not match:
+                    return None
+                # a trailing comment is not part of the value
+                return re.sub(r"\s*(#|//).*$", "", match.group(1))
     return None
 
 
@@ -113,7 +120,7 @@ def generate(config: dict[str, Any], project_dir: Path, tf_dir: Path) -> dict[st
             "terraform: "
             + ", ".join(unknown)
             + f" {'is not a variable' if len(unknown) == 1 else 'are not variables'}"
-            f" in {tf_dir / 'variables.tf'}"
+            f" in {tf_dir}"
         )
     tfvars.update(passthrough)
 
