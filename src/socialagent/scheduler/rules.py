@@ -22,6 +22,7 @@ the clock, and the runtime leaves the one-shot notice to the blueprint's
 
 from __future__ import annotations
 
+import hashlib
 import re
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -259,14 +260,62 @@ def schedule_name(prefix: str, schedule_id: str) -> str:
 
     Case is kept and an id already inside ``{prefix}-`` gets no second prefix,
     as the runtime names it; ``eventbridge._schedule_name`` lowercases, and
-    would name another schedule than the one the runtime lists and counts.
+    would name another schedule than the one the runtime lists and counts. A
+    name over 64 characters is shortened as the runtime shortens it
+    (:func:`fit_name`), or ``ValueError``.
     """
     safe_id = re.sub(r"[^a-zA-Z0-9-]", "-", schedule_id)
     # The hyphen boundary, so prefix "dev-bot" does not take "dev-botany" as
     # already prefixed and leave it outside the namespace the cap counts.
     if prefix and (safe_id == prefix or safe_id.startswith(f"{prefix}-")):
-        return safe_id
-    return f"{prefix}-{safe_id}" if prefix else safe_id
+        return fit_name(safe_id, prefix)
+    return fit_name(f"{prefix}-{safe_id}" if prefix else safe_id, prefix)
+
+
+# EventBridge Scheduler's limit on a schedule name.
+MAX_NAME = 64
+_HASH_LEN = 7
+
+
+def fit_name(name: str, prefix: str) -> str:
+    """``name``, or a shortened name of at most 64 characters with the same owner.
+
+    CreateSchedule rejects a longer name (#248). A long name keeps its owner's
+    digits where :func:`schedule_owner` reads them, and gains a hash of the
+    whole name, so two ids that share their start get two names and an id gets
+    the same name every time, which the runtime's ``cancel`` relies on:
+
+    - ``{prefix}-{label}-{digits}`` keeps its digits last after a shortened
+      label and the hash, since every field before the digits must be letters
+      for the owner to be read.
+    - Any other name, ``{prefix}-{digits}-...`` included, keeps its start, cut
+      on the right, and ends in the hash.
+
+    The hash is spelt in letters (a-p for each hex digit): a hex hash can be
+    all digits, and as the last field it would read as an owner's digits.
+
+    Raises ``ValueError`` rather than return a name whose owner changed, so a
+    shortened name can never be read as another user's.
+    """
+    if len(name) <= MAX_NAME:
+        return name
+    digest = hashlib.sha256(name.encode()).hexdigest()
+    letters = "".join(chr(ord("a") + int(c, 16)) for c in digest[:_HASH_LEN])
+    owner = schedule_owner(name, prefix)
+    head = f"{prefix}-" if prefix else ""
+    rest = name[len(head) :]
+    if owner and not rest.startswith(f"{owner}-"):
+        room = MAX_NAME - len(head) - len(letters) - len(owner) - 2
+        label = rest[: -(len(owner) + 1)][: max(room, 0)].strip("-")
+        fitted = head + "-".join(f for f in (label, letters, owner) if f)
+    else:
+        fitted = name[: MAX_NAME - _HASH_LEN - 1].rstrip("-") + "-" + letters
+    if len(fitted) > MAX_NAME or schedule_owner(fitted, prefix) != owner:
+        raise ValueError(
+            f"schedule name is longer than {MAX_NAME} characters and cannot be "
+            "shortened without losing its owner"
+        )
+    return fitted
 
 
 _DIGITS_FIELD_RE = re.compile(r"[0-9]+")

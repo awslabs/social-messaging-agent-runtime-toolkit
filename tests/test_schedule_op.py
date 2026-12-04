@@ -476,6 +476,43 @@ def test_the_schedule_is_the_one_the_runtime_builds(
     assert written["ActionAfterCompletion"] == ("NONE" if recurring else "DELETE")
 
 
+LONGEST_PREFIX = "prod-" + "p" * 27
+
+
+@pytest.mark.parametrize(
+    "schedule_id",
+    [f"{DIGITS}-invoke_agent-" + "o" * 60, "reminder" * 8 + f"-{DIGITS}"],
+    ids=["digits-first", "label-then-digits"],
+)
+def test_a_long_name_is_created_shortened_as_the_runtime_names_it(
+    aws, monkeypatch, schedule_id
+):
+    """The Lambda names the agent's schedules (#248): a name over 64 characters
+    is the runtime's shortened name, or the runtime could never list, count or
+    cancel the schedule it asked for."""
+
+    class LongPrefix(_RuntimeConfig):
+        scheduler_prefix = LONGEST_PREFIX
+
+    monkeypatch.setattr(rt_sched, "config", LongPrefix())
+    request = _request(aws, schedule_id=schedule_id)
+    result = _handler(scheduler_prefix=LONGEST_PREFIX)(request, ALIAS)
+    assert result == {"statusCode": 200, "schedule_id": schedule_id}
+    (written,) = aws.scheduler.written()
+    assert written["Name"] == rt_sched._schedule_name(schedule_id)
+    assert len(written["Name"]) <= 64
+    assert rules.owns(written["Name"], PHONE, LONGEST_PREFIX)
+
+
+def test_a_name_too_long_to_keep_its_owner_is_refused(aws):
+    """Cut to 64 after a 50-character prefix, the owner's digits would go."""
+    result = _handler(scheduler_prefix="p" * 50)(
+        _request(aws, schedule_id=f"{DIGITS}-reminder"), ALIAS
+    )
+    assert result == {"statusCode": 400, "error": "owner"}
+    assert aws.scheduler.written() == []
+
+
 def test_the_phone_comes_from_the_grant_and_data_cannot_set_the_id(aws):
     request = _request(
         aws,
