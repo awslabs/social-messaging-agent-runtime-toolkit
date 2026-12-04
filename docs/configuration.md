@@ -537,7 +537,7 @@ These are read by `socialagent_runtime` modules inside AgentCore Runtime. All ar
 | Variable | Description |
 |----------|-------------|
 | `STATE_TABLE_NAME` | DynamoDB state table (set by Terraform) |
-| `NOTIFICATION_LAMBDA_ARN` | The notification Lambda's `runtime` alias ARN (set by Terraform), the only ARN of it the runtime role's Allow names. **Required** — the agent refuses to start without it, since it has no outbound path. Set it to `__socialagent_dev__` to run against local dev stubs, which is what `socialagent dev` does |
+| `NOTIFICATION_LAMBDA_ARN` | The notification Lambda's `runtime` alias ARN (set by Terraform), the only ARN of it the runtime role's Allow names. **Required** — the agent refuses to run without it, since it has no outbound path: an agent that imports `socialagent_runtime.config` when it loads, as the blueprints do, stops at start, and any other agent fails its first turn with the same error. Set it to `__socialagent_dev__` to run against local dev stubs, which is what `socialagent dev` does |
 | `SCHEDULER_LAMBDA_ARN` | Scheduler Lambda ARN (set by Terraform). Empty when `features.scheduler_lambda` is off, and the notification Lambda then makes itself the target of the agent's schedules; it runs only its built-in send operations, so `scheduler.schedule` refuses every other operation with `SchedulerUnavailableError`. `socialagent dev` sets it from the YAML's `features.scheduler_lambda` |
 | `SCHEDULER_PREFIX` | EventBridge schedule name prefix (set by Terraform) |
 | `MEDIA_BUCKET` | S3 bucket for media uploads (set by Terraform; falls back to `CONVERSATION_LOGS_BUCKET` if unset) |

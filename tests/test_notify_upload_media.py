@@ -18,21 +18,13 @@ All AWS calls are mocked — these run fully offline.
 from __future__ import annotations
 
 import json
-import sys
-from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from socialagent.handlers.notification import make_notification_handler
 
-# Make the agent-side notify module importable the same way the rest of the
-# suite does (packages/socialagent-runtime is a dash-named dir wired in via sys.path).
-_AGENT_PATH = str(Path(__file__).parent.parent / "packages" / "socialagent-runtime")
-if _AGENT_PATH not in sys.path:
-    sys.path.insert(0, _AGENT_PATH)
-
-import notify as notify_mod  # noqa: E402
+from socialagent_runtime import notify as notify_mod
 
 
 # ── notification handler routing ───────────────────────────────────────────────

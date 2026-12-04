@@ -23,24 +23,15 @@ import boto3
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-logger = logging.getLogger(__name__)
+from . import notify as _notify
+from .config import DEV_MODE_VALUE, config
+from .constants import (
+    MAX_SCHEDULES_PER_USER,
+    NOTIFICATION_SCHEDULE_OPERATIONS,
+)
+from .phone import mask_phone
 
-try:
-    from . import notify as _notify
-    from .config import config, DEV_MODE_VALUE
-    from .constants import (
-        MAX_SCHEDULES_PER_USER,
-        NOTIFICATION_SCHEDULE_OPERATIONS,
-    )
-    from .phone import mask_phone
-except ImportError:
-    import notify as _notify  # type: ignore[no-redef]
-    from config import config, DEV_MODE_VALUE  # type: ignore[no-redef]
-    from constants import (
-        MAX_SCHEDULES_PER_USER,
-        NOTIFICATION_SCHEDULE_OPERATIONS,
-    )  # type: ignore[no-redef]
-    from phone import mask_phone  # type: ignore[no-redef]
+logger = logging.getLogger(__name__)
 
 _MAX_SCHEDULES = int(
     _os.environ.get("SOCIALAGENT_MAX_SCHEDULES_PER_USER", str(MAX_SCHEDULES_PER_USER))
@@ -681,16 +672,10 @@ async def schedule(
         # exists; a recurring schedule under this name is replaced by it.
         _dev_schedules.pop(name, None)
         _phone = phone or _dev_phone
-        try:
-            from .notify import send_text as _notify_send_text  # noqa: PLC0415
-            from .notify import send_message as _notify_send_message  # noqa: PLC0415
-            from .notify import send_template as _notify_send_template  # noqa: PLC0415
-            from . import state as _state  # noqa: PLC0415
-        except ImportError:
-            from notify import send_text as _notify_send_text  # type: ignore[no-redef]  # noqa: PLC0415
-            from notify import send_message as _notify_send_message  # type: ignore[no-redef]  # noqa: PLC0415
-            from notify import send_template as _notify_send_template  # type: ignore[no-redef]  # noqa: PLC0415
-            import state as _state  # type: ignore[no-redef]  # noqa: PLC0415
+        from . import state as _state  # noqa: PLC0415
+        from .notify import send_message as _notify_send_message  # noqa: PLC0415
+        from .notify import send_template as _notify_send_template  # noqa: PLC0415
+        from .notify import send_text as _notify_send_text  # noqa: PLC0415
 
         # A deployed schedule fires later, outside any agent turn, so every send
         # below passes immediate=True: it skips this turn's outbound queue,
@@ -748,11 +733,9 @@ async def schedule(
                     # EventContext writes to AgentCore Memory; in dev the note
                     # goes to the in-process dev memory instead, as the dev
                     # SocialAgentMemoryWriter in send_template does.
-                    try:
-                        import socialagent_runtime as _runtime  # noqa: PLC0415
-                    except ImportError:
-                        return
-                    _runtime._dev_turns_for(phone).append((text, "assistant"))
+                    from . import _dev_turns_for  # noqa: PLC0415
+
+                    _dev_turns_for(phone).append((text, "assistant"))
 
                 async def schedule(
                     self, operation, phone, delay_minutes, data, schedule_id=None

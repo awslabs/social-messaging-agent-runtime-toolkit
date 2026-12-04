@@ -26,14 +26,9 @@ from typing import Any
 
 import boto3
 
-try:
-    from ._devfiles import dev_dir, private_dir, write_private
-    from .config import config
-    from .constants import DEV_MODE_VALUE
-except ImportError:
-    from _devfiles import dev_dir, private_dir, write_private  # type: ignore[no-redef]
-    from config import config  # type: ignore[no-redef]
-    from constants import DEV_MODE_VALUE  # type: ignore[no-redef]
+from ._devfiles import dev_dir, private_dir, write_private
+from .config import config
+from .constants import DEV_MODE_VALUE
 
 logger = logging.getLogger(__name__)
 

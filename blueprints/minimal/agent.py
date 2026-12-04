@@ -6,6 +6,10 @@
 from bedrock_agentcore.runtime import BedrockAgentCoreApp
 from socialagent_runtime import create_memory_client
 
+# Loads the runtime's configuration at start, so a missing NOTIFICATION_LAMBDA_ARN
+# stops the agent before it accepts a message, as in the other blueprints.
+import socialagent_runtime.config  # noqa: F401
+
 app = BedrockAgentCoreApp()
 
 

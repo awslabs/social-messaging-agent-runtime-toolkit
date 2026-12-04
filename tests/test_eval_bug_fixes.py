@@ -18,12 +18,7 @@ import pytest
 
 _REPO = Path(__file__).parent.parent
 
-# socialagent-runtime files are importable by filename (vendored package pattern)
-_AGENT_PATH = str(_REPO / "packages" / "socialagent-runtime")
-if _AGENT_PATH not in sys.path:
-    sys.path.insert(0, _AGENT_PATH)
-
-import config as agent_config_mod  # noqa: E402
+from socialagent_runtime import config as agent_config_mod  # noqa: E402
 
 
 def _load_catalog():

@@ -13,10 +13,8 @@ reverse, fails here first.
 from __future__ import annotations
 
 import importlib.util
-import sys
 import zoneinfo
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import pytest
@@ -24,11 +22,8 @@ import pytest
 from socialagent.constants import AGENT_TURN_OPERATIONS
 from socialagent.scheduler import rules
 
-_AGENT_PATH = str(Path(__file__).parent.parent / "packages" / "socialagent-runtime")
-if _AGENT_PATH not in sys.path:
-    sys.path.insert(0, _AGENT_PATH)
 
-import scheduler as rt_sched  # noqa: E402
+from socialagent_runtime import scheduler as rt_sched
 
 PREFIX = "dev-bot"
 DIGITS = "525555550100"

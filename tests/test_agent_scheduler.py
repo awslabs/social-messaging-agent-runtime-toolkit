@@ -17,20 +17,15 @@ from __future__ import annotations
 
 import json
 import re
-import sys
 from datetime import UTC, datetime, timedelta, timezone
-from pathlib import Path
 from unittest.mock import MagicMock
 
 import boto3
 import pytest
 from moto import mock_aws
 
-_AGENT_PATH = str(Path(__file__).parent.parent / "packages" / "socialagent-runtime")
-if _AGENT_PATH not in sys.path:
-    sys.path.insert(0, _AGENT_PATH)
 
-import scheduler as sched  # noqa: E402
+from socialagent_runtime import scheduler as sched
 
 PHONE = "+525555550100"
 DIGITS = "525555550100"

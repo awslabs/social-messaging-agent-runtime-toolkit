@@ -17,10 +17,8 @@ import asyncio
 import hashlib
 import json
 import logging
-import sys
 import time
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from zoneinfo import ZoneInfo
@@ -43,11 +41,8 @@ from socialagent.state.table import SocialAgentState
 from socialagent.utils.phone import mask_phone
 from tests.test_recipient_grant import KEY_ARN, FakeKms
 
-_AGENT_PATH = str(Path(__file__).parent.parent / "packages" / "socialagent-runtime")
-if _AGENT_PATH not in sys.path:
-    sys.path.insert(0, _AGENT_PATH)
 
-import scheduler as rt_sched  # noqa: E402
+from socialagent_runtime import scheduler as rt_sched
 
 PHONE = "+525555550100"
 DIGITS = "525555550100"
