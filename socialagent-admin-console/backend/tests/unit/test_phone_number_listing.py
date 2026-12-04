@@ -90,7 +90,7 @@ def eum(monkeypatch):
 def _list(monkeypatch, registries):
     from routes import phone_numbers
 
-    monkeypatch.setattr(phone_numbers, "_get_all_registries", lambda: registries)
+    monkeypatch.setattr(phone_numbers, "_read_all_registries", lambda: (registries, []))
     resp = phone_numbers.handle_list_all_phone_numbers({}, {})
     assert resp["statusCode"] == 200
     return {n["displayPhone"]: n for n in json.loads(resp["body"])}
@@ -133,6 +133,37 @@ def test_an_unbound_number_is_listed_again(eum, monkeypatch):
     rows = _list(monkeypatch, {"bot-dev": {"project": "bot", "environment": "dev"}})
 
     assert len(rows) == 3 and all(not n["boundStack"] for n in rows.values())
+
+
+def test_list_uses_current_bindings_after_an_unbind_in_another_container(eum, monkeypatch):
+    from routes import phone_numbers
+    from shared import registry
+
+    # A warm listing container can still have the registry state from before
+    # the write. The new registry omits the binding but EUM still has the number.
+    cache = registry.TTLCache(ttl_seconds=30)
+    cache.set(registry._KEY_ALL, {"bot-dev": {"phone_number_id": _arn("a1")}})
+    monkeypatch.setattr(registry, "_cache", cache)
+    current = {"bot-dev": {"project": "bot", "environment": "dev"}}
+    monkeypatch.setattr(phone_numbers, "_read_all_registries", lambda: (current, []))
+
+    response = phone_numbers.handle_list_all_phone_numbers({}, {})
+
+    assert response["statusCode"] == 200
+    row = next(item for item in json.loads(response["body"]) if item["phoneNumberId"] == _arn("a1"))
+    assert row["boundStack"] == ""
+
+
+def test_list_does_not_label_numbers_unbound_when_a_registry_entry_is_unreadable(eum, monkeypatch):
+    from routes import phone_numbers
+
+    monkeypatch.setattr(phone_numbers, "_read_all_registries", lambda: ({}, ["bot-dev"]))
+
+    response = phone_numbers.handle_list_all_phone_numbers({}, {})
+
+    assert response["statusCode"] == 502
+    assert "Could not read phone number bindings" in json.loads(response["body"])["error"]
+    eum.list_linked_whatsapp_business_accounts.assert_not_called()
 
 
 def test_a_bound_number_no_waba_lists_is_still_shown(eum, monkeypatch):

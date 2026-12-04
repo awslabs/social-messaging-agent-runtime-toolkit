@@ -14,7 +14,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 from shared.auth import get_user_groups, has_permission, require_group
 from shared.aws import REGION
 from shared.http import error_response as _error, failure_response, json_response as _json
-from shared.registry import get_registry as _get_registry, put_registry as _put_registry, get_all_registries as _get_all_registries
+from shared.registry import get_registry as _get_registry, put_registry as _put_registry
 from shared.registry import read_all_registries as _read_all_registries
 from shared.resolver import app, current_body, from_legacy
 
@@ -508,12 +508,23 @@ def handle_list_all_phone_numbers(_params, _body):
         - wabaSharing: list of other SMART stacks that share this WABA (for
           detecting when shared SNS + phone filtering is needed)
     """
+    # Bind and unbind only invalidate the writing container's cache. A
+    # different container may serve this refresh immediately after the write.
+    bindings_error = "Could not read phone number bindings. Try again."
+    try:
+        registries, unread = _read_all_registries()
+    except Exception:
+        return _error(502, bindings_error)
+    if unread:
+        # An unread entry may own a phone; don't present it as unbound.
+        return failure_response(502, bindings_error)
+
     try:
         eum = boto3.client("socialmessaging", region_name=REGION)
         # Registry value -> stack. An entry may hold the phone's ARN or its
         # phone-number-id-... id; the row keeps the value the entry holds.
         phone_to_stack = {
-            cfg["phone_number_id"]: sid for sid, cfg in _get_all_registries().items() if cfg.get("phone_number_id")
+            cfg["phone_number_id"]: sid for sid, cfg in registries.items() if cfg.get("phone_number_id")
         }
 
         numbers = []
