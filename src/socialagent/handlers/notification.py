@@ -62,7 +62,7 @@ from socialagent.handlers.scheduled import (
     with_retry,
 )
 from socialagent.memory.writer import SocialAgentMemoryWriter
-from socialagent.providers import MessageProvider
+from socialagent.providers import MessageProvider, TemplateNotApprovedError
 from socialagent.scheduler import rules
 from socialagent.scheduler.eventbridge import _create_schedule
 from socialagent.state.table import SocialAgentState
@@ -546,6 +546,11 @@ def make_notification_handler(
     it again, and each claims the firing again. So after a DynamoDB error, the
     first retry the table answers records it, and from there it is a recorded
     send. A send with no ``schedule_id`` never touches the state table.
+    A template Meta has not approved is never retried: the provider's
+    ``TemplateNotApprovedError`` is answered with a handled 400 whose body
+    names the template, language and status, as an unknown operation is, and
+    Lambda runs the event once. Any other failure of an unrecorded send raises,
+    so Lambda's async retries run it again; a refusal is final, so it does not.
 
     Args:
         provider: Messaging provider instance.
@@ -655,7 +660,24 @@ def make_notification_handler(
             # tries a transient failure again here. An unrecorded one keeps
             # Lambda's retries, and trying it here too would multiply them.
             retry = delivery is Delivery.RECORDED
-        await send(retry=retry)
+        try:
+            await send(retry=retry)
+        except TemplateNotApprovedError as exc:
+            # Returned, not raised: Lambda does not retry a returned result, so a
+            # refusal no longer runs the event twice more, lands in the DLQ and
+            # sets off the error alarm three times, and a retry in another
+            # execution environment cannot fail open on a throttled lookup and
+            # send what the first attempt refused. The provider's WARNING that
+            # names the template stays the trace; this line is the record that
+            # the send was not retried. The exception's own text is the reason,
+            # not a copy of it, so a change there reaches this path too.
+            reason = str(exc)
+            logger.warning(
+                "Refused send of %s, not retried: %s",
+                firing_label(operation, event),
+                reason,
+            )
+            return {"statusCode": 400, "body": reason}
         return {"statusCode": 200, "body": "ok"}
 
     def sync_handler(event: dict, _context: object = None) -> dict:

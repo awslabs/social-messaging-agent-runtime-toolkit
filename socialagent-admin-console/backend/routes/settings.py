@@ -21,15 +21,18 @@ _ARN = re.compile(r"arn:aws[a-z-]*:[^\s\"',]+")
 _ACCOUNT_ID = re.compile(r"\b\d{12}\b")
 
 
-def _safe_reason(detail: dict) -> str:
+def _safe_reason(detail: dict, refused: bool = False) -> str:
     """The notification Lambda's error, with ARNs and account ids masked.
 
     Operators need the reason (a template Meta rejected, a phone outside the
     allowed list); they do not need the role or resource identifiers boto
-    puts in the same string.
+    puts in the same string. A returned refusal carries its reason in the
+    payload's ``body`` rather than in an exception; with no body, the
+    error fields are what is left, and they are read the same way.
     """
     error_type = str(detail.get("errorType") or "Error")[:80]
-    message = _ACCOUNT_ID.sub("<account>", _ARN.sub("<arn>", str(detail.get("errorMessage") or "")))
+    message = detail.get("body") if refused and detail.get("body") else detail.get("errorMessage") or ""
+    message = _ACCOUNT_ID.sub("<account>", _ARN.sub("<arn>", str(message)))
     return f"{error_type}: {message[:300]}" if message else error_type
 
 
@@ -97,11 +100,18 @@ def handle_send_message(params, body):
         resp_payload = json.loads(resp["Payload"].read())
         # A handler that raised is reported in FunctionError, not as a transport
         # error, so the invoke itself "succeeds". Check it so anything Meta rejects
-        # (an unapproved template, a parameter-count mismatch, free text outside
-        # the 24h window) is reported as a failure rather than as a sent message.
+        # (a parameter-count mismatch, free text outside the 24h window) is reported
+        # as a failure rather than as a sent message.
         function_error = resp.get("FunctionError")
         status = resp.get("StatusCode", 200)
-        if function_error or not 200 <= int(status) < 300:
+        # A template Meta has not approved is not raised but returned: the handler
+        # answers a 400 whose body names the template, language and status, so
+        # Lambda does not retry the refusal. The invoke is a 200 and there is no
+        # FunctionError, so the handler's own statusCode is what says nothing was
+        # sent; without it the console would report a refused template as sent.
+        handler_status = resp_payload.get("statusCode") if isinstance(resp_payload, dict) else None
+        handler_refused = isinstance(handler_status, int) and not 200 <= handler_status < 300
+        if function_error or not 200 <= int(status) < 300 or handler_refused:
             # A raised handler's payload is its exception: message, type and
             # stack trace, with ARNs and file paths. Log it; the browser gets
             # where to look. The notification Lambda logs the same error, so it
@@ -112,13 +122,20 @@ def handle_send_message(params, body):
                 "request_id": rid,
                 "function_error": function_error,
                 "invoke_status": status,
+                "handler_status": handler_status,
                 "error_type": detail.get("errorType"),
-                "error_message": detail.get("errorMessage"),
+                "error_message": detail.get("errorMessage") or (detail.get("body") if handler_refused else None),
             })
+            if handler_refused and not function_error:
+                # A returned refusal has no exception to unpack; its body is
+                # already the operator-facing reason, written for this purpose.
+                reason = _safe_reason(detail, refused=True)
+            else:
+                reason = _safe_reason(detail)
             return _json(502, {
                 "sent": False,
                 "phone": phone,
-                "error": f"Send failed: {_safe_reason(detail)}",
+                "error": f"Send failed: {reason}",
                 "requestId": rid,
             })
         return _json(200, {"sent": True, "phone": phone, "response": resp_payload})
