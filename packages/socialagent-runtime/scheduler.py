@@ -341,7 +341,7 @@ def _fit_name(name: str, prefix: str) -> str:
     if len(fitted) > _MAX_NAME or _schedule_owner(fitted, prefix) != owner:
         raise ValueError(
             f"schedule name is longer than {_MAX_NAME} characters and cannot be "
-            "shortened without losing its owner"
+            "shortened without changing who owns it"
         )
     return fitted
 
@@ -914,9 +914,15 @@ async def cancel(schedule_id: str, phone: str = "") -> None:
             "cancel is scoped to their own schedules"
         )
 
-    if config.is_dev_mode:
+    try:
         name = _schedule_name(schedule_id)
-        known = name in _dev_schedules and _owns_schedule(name, phone)
+    except ValueError:
+        # Too long to name without changing its owner: nothing of this phone's.
+        name = None
+    if config.is_dev_mode:
+        known = (
+            name is not None and name in _dev_schedules and _owns_schedule(name, phone)
+        )
         if known:
             _dev_schedules.pop(name)
         print(
@@ -924,12 +930,10 @@ async def cancel(schedule_id: str, phone: str = "") -> None:
         )
         return
 
-    name = _schedule_name(schedule_id)
-
-    if not _owns_schedule(name, phone):
+    if name is None or not _owns_schedule(name, phone):
         logger.warning(
             "cancel: refused — schedule %r is not owned by the calling user",
-            mask_phone(name),
+            mask_phone(name or schedule_id),
         )
         return
 

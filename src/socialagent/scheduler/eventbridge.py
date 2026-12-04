@@ -21,6 +21,7 @@ from socialagent.constants import (
     SCHEDULER_ACTION_AFTER_COMPLETION,
     SCHEDULER_FLEXIBLE_WINDOW,
 )
+from socialagent.scheduler import rules
 from socialagent.types import OutboundMessage
 
 
@@ -197,17 +198,29 @@ async def cancel_schedule(
     prefix: str = "",
     region: str = "us-east-1",
 ) -> None:
-    """Cancel a pending schedule by its ID.
+    """Cancel a pending schedule by its ID, whichever side created it.
 
-    No-op if the schedule does not exist (already fired or never created).
+    The agent's schedules are named by ``rules.schedule_name``, which keeps
+    case and shortens a long name its own way, so an id the agent scheduled
+    (``reminder-{digits}`` in the appointment blueprint) can have another name
+    than :func:`_schedule_name` gives it. Both are deleted. No-op for a name
+    that does not exist (already fired or never created).
 
     Args:
-        schedule_id: The same ID passed to :func:`schedule_message`.
+        schedule_id: The same ID passed to :func:`schedule_message`, or one
+            the agent passed to ``scheduler.schedule``.
         prefix: Must match the prefix used when scheduling.
         region: AWS region.
     """
-    name = _schedule_name(prefix, schedule_id)
-    await asyncio.to_thread(_delete_schedule, name, region)
+    names = [_schedule_name(prefix, schedule_id)]
+    try:
+        agent_name = rules.schedule_name(prefix, schedule_id)
+    except ValueError:
+        agent_name = None  # the agent side would have refused this id
+    if agent_name and agent_name not in names:
+        names.append(agent_name)
+    for name in names:
+        await asyncio.to_thread(_delete_schedule, name, region)
 
 
 async def schedule_operation(

@@ -112,9 +112,10 @@ SCHEDULE_IDS = [
     "order-" + "z" * 70,
 ]
 
-# The longest prefix a stack has: the longest environment and a project name
-# at the most infra-terraform/variables.tf allows.
-LONGEST_PREFIX = "prod-" + "p" * 27
+# At least the longest prefix a stack has: the longest environment and a
+# project name of 35 characters, which infra-terraform/variables.tf never
+# exceeds.
+LONGEST_PREFIX = "prod-" + "p" * 35
 
 OWNER_NAMES = [
     f"{PREFIX}-{DIGITS}-reminder-abcd1234",

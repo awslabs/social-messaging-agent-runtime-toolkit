@@ -664,3 +664,44 @@ async def test_schedule_operation_phone_wins_over_data() -> None:
         mock_client.create_schedule.call_args.kwargs["Target"]["Input"]
     )
     assert payload["data"]["phone"] == "+521111111111"
+
+
+async def _deleted_names(schedule_id: str, prefix: str) -> list[str]:
+    mock_client = MagicMock()
+    mock_client.exceptions.ResourceNotFoundException = Exception
+    with patch(
+        "socialagent.scheduler.eventbridge.boto3.client", return_value=mock_client
+    ):
+        await cancel_schedule(schedule_id, prefix=prefix)
+    return [c.kwargs["Name"] for c in mock_client.delete_schedule.call_args_list]
+
+
+@pytest.mark.asyncio
+async def test_cancel_schedule_deletes_the_agents_long_name_too():
+    """The appointment blueprint's handler cancels the reminder the agent made
+    (``reminder-{digits}``): over 64 characters the agent side names it its own
+    way, and only that name finds the schedule (#248)."""
+    from socialagent.scheduler import rules
+
+    prefix = "prod-" + "p" * 35
+    schedule_id = "reminder-" + "5" * 15
+    deleted = await _deleted_names(schedule_id, prefix)
+    assert rules.schedule_name(prefix, schedule_id) in deleted
+    assert len(deleted) == 2
+    assert all(len(name) <= 64 for name in deleted)
+
+
+@pytest.mark.asyncio
+async def test_cancel_schedule_deletes_the_agents_mixed_case_name_too():
+    deleted = await _deleted_names("Reminder-525555550100", "prod-bot")
+    assert deleted == [
+        "prod-bot-reminder-525555550100",
+        "prod-bot-Reminder-525555550100",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_cancel_schedule_of_an_id_the_agent_would_refuse_deletes_one_name():
+    # A 50-character prefix leaves the agent side no room for the owner.
+    deleted = await _deleted_names("525555550100-reminder", "p" * 50)
+    assert len(deleted) == 1

@@ -414,9 +414,9 @@ class _RuntimeConfig:
     region = "us-east-1"
 
 
-def _runtime_request(monkeypatch, **kwargs) -> dict:
+def _runtime_request(monkeypatch, config=None, **kwargs) -> dict:
     """The ``schedule`` op request the runtime's scheduler.schedule sends."""
-    monkeypatch.setattr(rt_sched, "config", _RuntimeConfig())
+    monkeypatch.setattr(rt_sched, "config", config or _RuntimeConfig())
     monkeypatch.setattr(rt_sched, "_count_user_schedules", lambda phone: 0)
     captured: dict = {}
 
@@ -476,7 +476,8 @@ def test_the_schedule_is_the_one_the_runtime_builds(
     assert written["ActionAfterCompletion"] == ("NONE" if recurring else "DELETE")
 
 
-LONGEST_PREFIX = "prod-" + "p" * 27
+# At least the longest prefix a stack has (see test_schedule_rules.py).
+LONGEST_PREFIX = "prod-" + "p" * 35
 
 
 @pytest.mark.parametrize(
@@ -487,15 +488,23 @@ LONGEST_PREFIX = "prod-" + "p" * 27
 def test_a_long_name_is_created_shortened_as_the_runtime_names_it(
     aws, monkeypatch, schedule_id
 ):
-    """The Lambda names the agent's schedules (#248): a name over 64 characters
-    is the runtime's shortened name, or the runtime could never list, count or
+    """The runtime's own request, run here (#248): a name over 64 characters is
+    the runtime's shortened name, or the runtime could never list, count or
     cancel the schedule it asked for."""
 
     class LongPrefix(_RuntimeConfig):
         scheduler_prefix = LONGEST_PREFIX
 
-    monkeypatch.setattr(rt_sched, "config", LongPrefix())
-    request = _request(aws, schedule_id=schedule_id)
+    runtime = _runtime_request(
+        monkeypatch,
+        operation="reminder",
+        phone=PHONE,
+        data={"message": "hola"},
+        schedule_id=schedule_id,
+        at=datetime(2026, 12, 1, 9, 0, 0),
+        config=LongPrefix(),
+    )
+    request = {**runtime, "grant": _grant(aws)}
     result = _handler(scheduler_prefix=LONGEST_PREFIX)(request, ALIAS)
     assert result == {"statusCode": 200, "schedule_id": schedule_id}
     (written,) = aws.scheduler.written()

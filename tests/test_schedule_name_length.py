@@ -102,7 +102,7 @@ def test_a_name_with_no_owner_still_fits():
 def test_a_name_whose_owner_would_be_cut_is_refused():
     """Cutting into the owner's digits would hand the schedule to someone else;
     refusing keeps every name's owner what the id said."""
-    with pytest.raises(ValueError, match="without losing its owner"):
+    with pytest.raises(ValueError, match="without changing who owns it"):
         sched._schedule_name("9" * 30 + "-reminder")
 
 
@@ -133,3 +133,22 @@ async def test_cancel_refuses_a_long_id_with_no_owner_without_raising(
     for schedule_id in _ownerless_ids(100):
         await sched.cancel(schedule_id, "+525555550100")
     assert caplog.text.count("cancel: refused") == 100
+
+
+async def test_cancel_refuses_an_id_whose_shortening_would_give_it_an_owner(
+    monkeypatch, caplog
+):
+    """Cut to 64 after a 35-character prefix, this owner-less id's first field
+    is all digits, so its shortened name would belong to them: refused, and
+    ``cancel`` logs that instead of raising."""
+
+    class Deployed(_Config):
+        scheduler_prefix = "prod-" + "p" * 30
+        is_dev_mode = False
+
+    monkeypatch.setattr(sched, "config", Deployed())
+    schedule_id = "5" * 20 + "x" * 40
+    with pytest.raises(ValueError, match="without changing who owns it"):
+        sched._schedule_name(schedule_id)
+    await sched.cancel(schedule_id, "+525555550100")
+    assert "cancel: refused" in caplog.text

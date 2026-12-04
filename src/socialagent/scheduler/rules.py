@@ -313,7 +313,7 @@ def fit_name(name: str, prefix: str) -> str:
     if len(fitted) > MAX_NAME or schedule_owner(fitted, prefix) != owner:
         raise ValueError(
             f"schedule name is longer than {MAX_NAME} characters and cannot be "
-            "shortened without losing its owner"
+            "shortened without changing who owns it"
         )
     return fitted
 
