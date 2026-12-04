@@ -233,7 +233,7 @@ def combine_prompt(
                 out.append(text)
                 last = text
         elif msg_type == "image":
-            out.append(image_prompt)
+            out.append(m.get("text") or image_prompt)
             last = None
         elif msg_type == "audio":
             text = m.get("text") or "[User sent a voice note]"

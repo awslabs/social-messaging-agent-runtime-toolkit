@@ -14,6 +14,7 @@ import logging
 import time
 import urllib.parse
 from collections.abc import Callable
+from dataclasses import asdict
 from datetime import datetime, timezone
 
 from botocore.exceptions import ConnectTimeoutError, ReadTimeoutError
@@ -35,7 +36,13 @@ from socialagent.providers.utils import (
     interactive_reply_prompt,
     reaction_prompt,
 )
-from socialagent.types import InboundMessage, MessageType, OutboundMessage, StatusUpdate
+from socialagent.types import (
+    InboundMessage,
+    MediaContent,
+    MessageType,
+    OutboundMessage,
+    StatusUpdate,
+)
 from socialagent.utils.phone import (
     actor_id_for_phone,
     mask_phone,
@@ -539,6 +546,49 @@ def _synth_flush_message(
     )
 
 
+async def _prepare_buffered_turn(
+    phone: str,
+    messages: list[dict],
+    config: SocialAgentConfig,
+    provider: MessageProvider,
+    on_media: Callable | None,
+) -> tuple[str, list[dict]]:
+    """Resolve buffered photos in arrival order and stage their attachments."""
+    resolved: list[dict] = []
+    attachments: list[dict] = []
+    for item in messages:
+        if item.get("type") != MessageType.IMAGE.value:
+            resolved.append(item)
+            continue
+
+        metadata = item.get("metadata") or {}
+        media = metadata.get("media")
+        timestamp = metadata.get("timestamp")
+        photo = InboundMessage(
+            id=item["message_id"],
+            sender=phone,
+            timestamp=(
+                datetime.fromisoformat(timestamp)
+                if timestamp
+                else datetime.fromtimestamp(item["ts"], tz=timezone.utc)
+            ),
+            type=MessageType.IMAGE,
+            text=item.get("text") or None,
+            media=MediaContent(**media) if media else None,
+            reply_to=metadata.get("reply_to"),
+            forwarded=metadata.get("forwarded", False),
+            raw=metadata.get("raw") or {},
+        )
+        prompt = await _resolve_prompt(photo, config, provider, on_media)
+        resolved.append({**item, "text": prompt})
+        if config.inbound_attachments_enabled:
+            staged = await stage_attachment(photo, config, provider)
+            if staged is not None:
+                attachments.append(staged)
+
+    return combine_prompt(resolved), attachments
+
+
 async def _handle_flush(
     event: dict,
     config: SocialAgentConfig,
@@ -548,12 +598,14 @@ async def _handle_flush(
     before_invoke: Callable | None,
     after_invoke: Callable | None,
     context: object = None,
+    *,
+    on_media: Callable | None = None,
 ) -> dict:
     """Process delayed flush messages delivered from the buffer SQS queue.
 
     For each record, the generation token decides whether this is the flush that
     should run (see :meth:`MessageBuffer.should_flush`). When it is, the buffered
-    texts are combined into one prompt and processed through the same runtime
+    text and photo descriptions form one prompt on the same runtime
     path as an immediate message, then the buffer is cleared.
     """
     for record in event.get("Records", []):
@@ -576,10 +628,12 @@ async def _handle_flush(
             )
             continue
 
-        prompt = combine_prompt(decision.messages)
-        message = _synth_flush_message(phone, decision.messages, prompt)
         try:
-            payload = _build_socialagent_payload(message, config, prompt)
+            prompt, attachments = await _prepare_buffered_turn(
+                phone, decision.messages, config, provider, on_media
+            )
+            message = _synth_flush_message(phone, decision.messages, prompt)
+            payload = _build_socialagent_payload(message, config, prompt, attachments)
             if before_invoke:
                 payload = await before_invoke(message, payload)
         except Exception:
@@ -653,6 +707,7 @@ def make_webhook_handler(
                 before_invoke,
                 after_invoke,
                 _context,
+                on_media=on_media,
             )
 
         # Optional: filter by destination phone when multiple stacks share a WABA.
@@ -728,19 +783,33 @@ def make_webhook_handler(
             mask_phone(message.sender),
         )
 
-        # Inbound debounce (opt-in, text-only v1): coalesce a burst of rapid text
-        # messages into a single agent invocation. Each message resets the window
-        # by scheduling an SQS flush carrying its generation token; only the last
-        # one's flush actually runs. Non-text messages bypass the buffer and are
-        # processed immediately below. See docs/message-buffering.md.
-        if buffer.is_enabled() and message.type == MessageType.TEXT and message.text:
-            # Lambda does not retry the SNS event, so a failure that escapes here
-            # leaves the text unanswered with no word to the user. Say so instead;
-            # a text stored before the enqueue failed goes out with the next one.
+        # Resolve photos at flush time. Ingest assigns sequence numbers
+        # before any media I/O, preserving the order of photos and text.
+        bufferable = message.type == MessageType.IMAGE or (
+            message.type == MessageType.TEXT and message.text
+        )
+        if bufferable and buffer.is_enabled():
+            # The SNS event will not be retried, so say when buffering fails.
             try:
-                ingest = await buffer.ingest_text(
-                    message.sender, message.id, message.text, time.time()
-                )
+                if message.type == MessageType.IMAGE:
+                    ingest = await buffer.ingest(
+                        message.sender,
+                        message.id,
+                        message.text or "",
+                        time.time(),
+                        msg_type=message.type.value,
+                        metadata={
+                            "media": asdict(message.media) if message.media else None,
+                            "timestamp": message.timestamp.isoformat(),
+                            "reply_to": message.reply_to,
+                            "forwarded": message.forwarded,
+                            "raw": message.raw,
+                        },
+                    )
+                else:
+                    ingest = await buffer.ingest_text(
+                        message.sender, message.id, message.text, time.time()
+                    )
                 await send_flush(config, message.sender, ingest.seq)
             except Exception as exc:
                 # The buffer's key is "buf#{phone}", so an error that quotes the
@@ -753,7 +822,8 @@ def make_webhook_handler(
                 await _send_response(provider, message.sender, errors["generic"])
                 return {"statusCode": 200, "body": "ok"}
             logger.info(
-                "buffered text from %s (seq=%s, flush in %ss)",
+                "buffered %s from %s (seq=%s, flush in %ss)",
+                message.type.value,
                 mask_phone(message.sender),
                 ingest.seq,
                 config.buffer_window_seconds,
