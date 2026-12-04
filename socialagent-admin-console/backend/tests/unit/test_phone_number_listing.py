@@ -178,12 +178,17 @@ def _call(monkeypatch, handler, body, registries, unread=()):
 
 
 def test_exclusive_bind_names_the_project_config_key(eum, monkeypatch):
-    status, body, _ = _call(
+    status, body, written = _call(
         monkeypatch, "handle_bind_phone_number", {"phoneNumberId": PHONE, "stackId": "bot-dev"}, {"bot-dev": _stack()}
     )
 
     assert status == 200 and body["mode"] == "exclusive_waba"
-    assert body["projectConfig"] == {"whatsapp.phone_number_id": PHONE}
+    # The number's WABA too: whatsapp.waba_id limits the stack's template sync
+    # to it, and an older value fails the next deploy's sync.
+    assert body["projectConfig"] == {"whatsapp.phone_number_id": PHONE, "whatsapp.waba_id": "waba-1"}
+    assert "whatsapp.waba_id to waba-1" in body["nextStep"]
+    # The registry does not keep it: a deploy would never update the copy.
+    assert "waba_id" not in written["bot-dev"]
     assert "socialagent.dev.yaml" in body["nextStep"] and "socialagent deploy" in body["nextStep"]
     assert "registry" in body["nextStep"]
     # The one change outside the registry is the WABA's event destination.
@@ -302,9 +307,15 @@ def test_shared_bind_names_every_key_instead_of_tf_apply(eum, monkeypatch):
     assert body["projectConfig"] == {
         "whatsapp.phone_number_id": PHONE,
         "whatsapp.meta_phone_number_id": "meta-a1",
+        "whatsapp.waba_id": "waba-1",
         "terraform.shared_sns_topic_arn": SIBLING_TOPIC,
     }
-    assert body["siblingConfig"] == {"leader-dev": {"whatsapp.meta_phone_number_id": "meta-b2"}}
+    # The sibling shares the WABA, so its template sync is limited to the same one.
+    assert body["siblingConfig"] == {
+        "leader-dev": {"whatsapp.meta_phone_number_id": "meta-b2", "whatsapp.waba_id": "waba-1"}
+    }
+    assert "whatsapp.waba_id" in body["nextStep"]
+    assert not any("waba_id" in cfg for cfg in written.values())
     assert "tf-apply" not in body["nextStep"]
     assert "socialagent deploy" in body["nextStep"]
     assert written["bot-dev"]["shared_sns_topic_arn"] == SIBLING_TOPIC
@@ -569,4 +580,5 @@ def test_unbind_says_the_bot_keeps_its_number(eum, monkeypatch):
     assert status == 200 and body["unbound"] is True
     assert "phone_number_id" not in written["bot-dev"]
     assert "whatsapp.phone_number_id" in body["nextStep"]
+    assert "whatsapp.waba_id" in body["nextStep"]
     assert "socialagent.dev.yaml" in body["nextStep"] and "socialagent deploy" in body["nextStep"]

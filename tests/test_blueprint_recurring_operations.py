@@ -34,7 +34,10 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from botocore.exceptions import ClientError
 
-from socialagent.constants import NOTIFICATION_SCHEDULE_OPERATIONS
+from socialagent.constants import (
+    AGENT_TURN_OPERATIONS,
+    NOTIFICATION_SCHEDULE_OPERATIONS,
+)
 
 pytest.importorskip("strands")
 
@@ -117,8 +120,9 @@ def _dispatcher_operations() -> set[str]:
 
 # ── Agent side: the tools, in a child interpreter laid out as a project ──────
 
-# EventBridge Scheduler in memory, so the runtime's real schedule(), cap check
-# and payload run, and every call the tools make is recorded.
+# EventBridge Scheduler in memory, so the runtime's real schedule() and cap
+# check and the notification Lambda's payload run, and every call the tools
+# make is recorded.
 _FAKE_SCHEDULER = r"""
 import asyncio
 import json
@@ -172,6 +176,27 @@ class FakeScheduler:
 fake = FakeScheduler()
 scheduler._scheduler_client = lambda: fake
 
+# The schedule op, run by the notification Lambda's own code against the fake,
+# so the schedule stored is the one the stack would create.
+import boto3
+from socialagent.config import ScheduleOpConfig
+from socialagent.handlers import notification
+
+boto3.client = lambda *a, **k: fake
+
+
+def invoke_schedule_op(payload, invocation_type):
+    assert payload["operation"] == "schedule" and invocation_type == "RequestResponse"
+    answer = asyncio.run(notification._handle_schedule_op(
+        {"phone": PHONE, "src": "conversation"}, payload["data"],
+        ScheduleOpConfig.from_env(), None, scheduler.config.notification_lambda_arn,
+    ))
+    raw = json.dumps(answer).encode()
+    return {"Payload": type("Body", (), {"read": staticmethod(lambda: raw)})()}
+
+
+scheduler._notify._invoke_notification = invoke_schedule_op
+
 # A project skill that declares an operation no handler runs.
 Path("src/skills/checkin.md").write_text(
     "---\nname: checkin\ndescription: Daily check-in\noperations:\n"
@@ -218,17 +243,22 @@ requests["schedule_reminder"] = (t.schedule_reminder, {
     "message": "Pick up the package", "delay_minutes": 30})
 requests["schedule_task"] = (t.schedule_task, {
     "task": "Write a short story about a fox", "delay_minutes": 30})
+# The least notice the tool takes, which the Lambda's own check must take too.
+requests["schedule_task_15"] = (t.schedule_task, {
+    "task": "Write a haiku about a fox", "delay_minutes": 15})
 
 created = {}
 for label, (tool, kwargs) in requests.items():
     before = set(fake.schedules)
     out = run(tool(tool_context=ctx, **kwargs))
     [name] = set(fake.schedules) - before
+    start = fake.schedules[name].get("StartDate")
     created[label] = {
         "out": out,
         "text": kwargs.get("message") or kwargs.get("task"),
         "target": fake.schedules[name]["Target"]["Arn"],
         "input": fake.schedules[name]["Target"]["Input"],
+        "start_date": None if start is None else str(start),
     }
 
 calls = len(fake.calls)
@@ -291,8 +321,8 @@ def _run_project(tmp_path: Path, driver: str, env_overrides: dict[str, str]) -> 
     }
     env.update(
         {
-            # Deployed, not dev mode: the runtime builds the real EventBridge
-            # payload and targets the ARN the stack names.
+            # Deployed, not dev mode: the schedule op builds the real
+            # EventBridge payload and targets the ARN the stack names.
             "NOTIFICATION_LAMBDA_ARN": NOTIFICATION_ARN,
             "SCHEDULER_ROLE_ARN": "arn:aws:iam::111122223333:role/pa-dev-scheduler",
             "SCHEDULER_PREFIX": "pa-dev",
@@ -472,6 +502,95 @@ def test_every_operation_the_tools_create_runs_through_the_scheduler_handler(
         if json.loads(schedule["input"])["operation"] == "invoke_agent":
             [turn] = module.turns.call_args_list
             assert schedule["text"] in turn.args[2]["prompt"], label
+
+
+def test_only_a_recurring_agent_turn_gets_a_start_date(created):
+    """The notification Lambda starts a recurring invoke_agent schedule 15
+    minutes out, so its first turn is no sooner than a one-shot task's; a
+    reminder and a one-shot get no StartDate."""
+    schedules = created["created"]
+    assert schedules["schedule_recurring:invoke_agent"]["start_date"]
+    for label in (
+        "schedule_recurring:reminder",
+        "schedule_reminder",
+        "schedule_task",
+        "schedule_task_15",
+    ):
+        assert schedules[label]["start_date"] is None, label
+    assert schedules["schedule_task_15"]["out"]["status"] == "scheduled"
+
+
+def _turn_starting_handlers(path: Path) -> set[str]:
+    """The ``@app.on_schedule("X")`` operations in ``path`` whose handler
+    starts an agent turn: it calls ``invoke_runtime`` or ``call_runtime``, or
+    a function of the module that does."""
+    tree = ast.parse(path.read_text())
+    functions = {
+        node.name: node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
+    }
+
+    def called(node: ast.AST) -> set[str]:
+        names = set()
+        for call in ast.walk(node):
+            if isinstance(call, ast.Call):
+                func = call.func
+                if isinstance(func, ast.Name):
+                    names.add(func.id)
+                elif isinstance(func, ast.Attribute):
+                    names.add(func.attr)
+        return names
+
+    starts_turn = {"invoke_runtime", "call_runtime"}
+    changed = True
+    while changed:
+        changed = False
+        for name, node in functions.items():
+            if name not in starts_turn and called(node) & starts_turn:
+                starts_turn.add(name)
+                changed = True
+
+    operations = set()
+    for node in functions.values():
+        for decorator in node.decorator_list:
+            if (
+                isinstance(decorator, ast.Call)
+                and isinstance(decorator.func, ast.Attribute)
+                and decorator.func.attr == "on_schedule"
+                and decorator.args
+                and isinstance(decorator.args[0], ast.Constant)
+                and node.name in starts_turn
+            ):
+                operations.add(decorator.args[0].value)
+    return operations
+
+
+def test_the_agent_turn_operations_are_the_blueprint_handlers_that_start_a_turn(
+    tmp_path,
+):
+    """The notification Lambda cannot see a project's handlers, so it knows
+    the operations that start an agent turn by name. A blueprint handler that
+    starts one under another name would get no notice."""
+    paths = sorted(REPO.glob("blueprints/*/handlers/scheduler.py"))
+    assert len(paths) >= 3
+    found = set().union(*(_turn_starting_handlers(p) for p in paths))
+    assert found == AGENT_TURN_OPERATIONS
+    # The reading itself finds a turn started through a helper, under a
+    # decorator stack, and passes over a handler that only sends.
+    module = tmp_path / "scheduler.py"
+    module.write_text(
+        "async def _ask(data):\n"
+        "    return await call_runtime(lambda t: invoke_runtime(data, t))\n\n"
+        '@app.on_schedule("daily_digest")\n'
+        "@retried\n"
+        "async def digest(data, ctx):\n"
+        "    await _ask(data)\n\n"
+        '@app.on_schedule("nudge")\n'
+        "async def nudge(data, ctx):\n"
+        '    await ctx.send_text(data["phone"], "hi")\n'
+    )
+    assert _turn_starting_handlers(module) == {"daily_digest"}
 
 
 # A project's own entries, as the docs say to add them: one whose handler

@@ -89,9 +89,25 @@ variable "authorizer_allowed_clients" {
 # =============================================================================
 
 variable "phone_number_id" {
-  description = "EUM Social phone number ID (ARN format)."
+  description = "EUM Social phone number: its ARN (arn:aws:social-messaging:<region>:<account>:phone-number-id/<id>) or its phone-number-id-<id> id. Empty means the stack has no number: its roles get no social-messaging grant and it cannot send."
   type        = string
   default     = ""
+
+  validation {
+    condition     = var.phone_number_id == "" || can(regex("^(arn:aws:social-messaging:[a-z0-9-]+:[0-9]{12}:phone-number-id/[0-9a-zA-Z]+|phone-number-id-[0-9a-zA-Z]+)$", var.phone_number_id))
+    error_message = "phone_number_id (whatsapp.phone_number_id) must be empty, an EUM Social phone number ARN (arn:aws:social-messaging:<region>:<account>:phone-number-id/<id>) or a phone-number-id-<id> id."
+  }
+}
+
+variable "waba_id" {
+  description = "WhatsApp Business Account (WABA) of the stack's phone number: its ARN (arn:aws:social-messaging:<region>:<account>:waba/<id>) or its waba-<id> id. The template sync role manages templates on this WABA only, and the webhook, notification and event roles may list templates on it only, to check that Meta approved a template before they send it. Empty allows both on every WABA of this account in this Region."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.waba_id == "" || can(regex("^(arn:aws:social-messaging:[a-z0-9-]+:[0-9]{12}:waba/[0-9a-zA-Z]+|waba-[0-9a-zA-Z]+)$", var.waba_id))
+    error_message = "waba_id (whatsapp.waba_id) must be empty, an EUM Social WABA ARN (arn:aws:social-messaging:<region>:<account>:waba/<id>) or a waba-<id> id."
+  }
 }
 
 variable "meta_phone_number_id" {
@@ -416,7 +432,7 @@ variable "secrets" {
 # =============================================================================
 
 variable "agent_environment_variables" {
-  description = "Additional environment variables passed to the AgentCore Runtime agent container. MODEL_ID also reaches the webhook Lambda. Keys starting with BEDROCK_GUARDRAIL_ are reserved: Terraform sets BEDROCK_GUARDRAIL_ID and BEDROCK_GUARDRAIL_VERSION from guardrail and guardrail_version (docs/configuration.md, Guardrails). The stack sets OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT to false, and a value here replaces it (docs/configuration.md, The agent runtime's log group)."
+  description = "Additional environment variables passed to the AgentCore Runtime agent container. MODEL_ID also reaches the webhook Lambda. Keys starting with BEDROCK_GUARDRAIL_ are reserved: Terraform sets BEDROCK_GUARDRAIL_ID and BEDROCK_GUARDRAIL_VERSION from guardrail and guardrail_version (docs/configuration.md, Guardrails). So are NOTIFICATION_LAMBDA_ARN, SCHEDULER_LAMBDA_ARN, SCHEDULER_PREFIX and RECIPIENT_GRANT_KEY_ARN, which Terraform sets. SOCIALAGENT_MAX_SCHEDULES_PER_USER, a positive integer, also reaches the notification Lambda. The stack sets OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT to false, and a value here replaces it (docs/configuration.md, The agent runtime's log group)."
   type        = map(string)
   default     = {}
 
@@ -426,6 +442,21 @@ variable "agent_environment_variables" {
   validation {
     condition     = alltrue([for k in keys(var.agent_environment_variables) : !startswith(k, "BEDROCK_GUARDRAIL_")])
     error_message = "agent.environment keys starting with BEDROCK_GUARDRAIL_ are reserved: Terraform sets BEDROCK_GUARDRAIL_ID and BEDROCK_GUARDRAIL_VERSION from terraform.guardrail and terraform.guardrail_version, the one place the guardrail is chosen. Set those instead (docs/configuration.md, Guardrails)."
+  }
+
+  # The runtime must reach the notification Lambda through its runtime alias,
+  # and the runtime and the notification Lambda must share the schedule prefix
+  # and target, which Terraform sets for both.
+  validation {
+    condition     = length(setintersection(keys(var.agent_environment_variables), ["NOTIFICATION_LAMBDA_ARN", "SCHEDULER_LAMBDA_ARN", "SCHEDULER_PREFIX", "RECIPIENT_GRANT_KEY_ARN"])) == 0
+    error_message = "agent.environment keys NOTIFICATION_LAMBDA_ARN, SCHEDULER_LAMBDA_ARN, SCHEDULER_PREFIX and RECIPIENT_GRANT_KEY_ARN are reserved: Terraform sets them for the runtime and the notification Lambda together (docs/configuration.md, Environment variables). Remove them from agent.environment."
+  }
+
+  # The notification Lambda reads the cap when it starts, so a value it cannot
+  # parse would stop every send it makes.
+  validation {
+    condition     = !contains(keys(var.agent_environment_variables), "SOCIALAGENT_MAX_SCHEDULES_PER_USER") || can(regex("^[1-9][0-9]*$", var.agent_environment_variables["SOCIALAGENT_MAX_SCHEDULES_PER_USER"]))
+    error_message = "agent.environment.SOCIALAGENT_MAX_SCHEDULES_PER_USER must be a positive integer, such as \"10\": the notification Lambda applies the same cap as the agent."
   }
 }
 
@@ -454,6 +485,21 @@ variable "notification_email" {
   description = "Email address for dev/test SNS notifications."
   type        = string
   default     = ""
+}
+
+# =============================================================================
+# Recipient Grants
+# =============================================================================
+
+variable "recipient_grant_test_minter_arns" {
+  description = "IAM role ARNs, beyond the webhook and event handler roles, that the recipient grant key's policy allows to encrypt, so scripts/e2e_test.py can mint a grant on a test stack. For an assumed role the policy matches the role ARN, not the session ARN. Leave empty outside a test stack."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for arn in var.recipient_grant_test_minter_arns : can(regex("^arn:aws:iam::[0-9]{12}:role/.+$", arn))])
+    error_message = "Each entry must be an IAM role ARN, arn:aws:iam::<account-id>:role/<name>."
+  }
 }
 
 # =============================================================================
