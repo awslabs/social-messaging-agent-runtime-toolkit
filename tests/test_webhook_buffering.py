@@ -18,15 +18,21 @@ All AWS calls are mocked — fully offline.
 
 from __future__ import annotations
 
+import asyncio
 import json
+import time
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import boto3
 import pytest
+from moto import mock_aws
 
-from socialagent.buffer import FlushDecision, IngestResult
+from socialagent.buffer import BufferStore, FlushDecision, IngestResult, MessageBuffer
+from socialagent.buffer.store import _FLUSH_LEASE_SECONDS
 from socialagent.config import SocialAgentConfig
 from socialagent.constants import DEFAULT_ERRORS
 from socialagent.handlers.webhook import (
+    _handle_flush,
     _is_sqs_event,
     _synth_flush_message,
     make_webhook_handler,
@@ -212,6 +218,100 @@ def _sqs_event(phone: str = "+525555550100", seq: int = 2) -> dict:
             {"eventSource": "aws:sqs", "body": json.dumps({"phone": phone, "seq": seq})}
         ]
     }
+
+
+@pytest.fixture
+def buffer_config():
+    cfg = _config(
+        message_buffering_enabled=True,
+        _state_table_name="buffer",
+        region="us-east-1",
+    )
+    with mock_aws():
+        boto3.resource("dynamodb", region_name=cfg.region).create_table(
+            TableName="buffer",
+            KeySchema=[
+                {"AttributeName": "pk", "KeyType": "HASH"},
+                {"AttributeName": "sk", "KeyType": "RANGE"},
+            ],
+            AttributeDefinitions=[
+                {"AttributeName": "pk", "AttributeType": "S"},
+                {"AttributeName": "sk", "AttributeType": "S"},
+            ],
+            BillingMode="PAY_PER_REQUEST",
+        )
+        yield cfg
+
+
+@pytest.mark.parametrize("max_wait_exceeded", [False, True])
+@pytest.mark.asyncio
+async def test_overlapping_sqs_flush_retries_without_replaying_messages(
+    max_wait_exceeded, buffer_config
+) -> None:
+    phone = "+525555550100"
+    cfg = buffer_config
+    provider = _provider()
+    started = asyncio.Event()
+    resume = asyncio.Event()
+    prompts = []
+
+    async def invoke(_cfg, _provider, _phone, payload, *_args):
+        prompt = payload["prompt"]
+        prompts.append(prompt)
+        if len(prompts) == 1:
+            started.set()
+            await resume.wait()
+
+    with patch("socialagent.handlers.webhook._invoke_and_respond", new=invoke):
+        first = MessageBuffer(cfg)
+        second = MessageBuffer(cfg)
+
+        def flush(buffer, seq):
+            return _handle_flush(
+                _sqs_event(phone, seq), cfg, provider, buffer, {}, None, None
+            )
+
+        initial = await first.ingest_text(phone, "wamid.1", "first", time.time() - 60)
+        running = asyncio.create_task(flush(first, initial.seq))
+        try:
+            await asyncio.wait_for(started.wait(), timeout=5)
+            followup = await second.ingest_text(
+                phone, "wamid.2", "second", time.time() - 60
+            )
+            seq = initial.seq if max_wait_exceeded else followup.seq
+            with pytest.raises(RuntimeError, match="flush already in progress"):
+                await flush(second, seq)
+            assert prompts == ["first"]
+        finally:
+            resume.set()
+            await running
+
+        await flush(second, seq)
+        assert prompts == ["first", "second"]
+        assert not await second.collect_messages(phone)
+
+
+@pytest.mark.asyncio
+async def test_expired_flush_holder_cannot_release_its_replacement(buffer_config):
+    phone = "+525555550100"
+    other_phone = "+525555550199"
+    cfg = buffer_config
+    store = BufferStore("buffer", cfg.region, ttl_seconds=900)
+    now = int(time.time())
+    first = await store.take_flush_lease(phone, now)
+    assert first
+    assert await store.take_flush_lease(other_phone, now)
+
+    # A late record still encounters the active lease; a dead holder can be
+    # replaced after it expires, regardless of when DynamoDB removes TTL items.
+    assert await store.take_flush_lease(phone, now + _FLUSH_LEASE_SECONDS - 1) is None
+    expired_at = now + _FLUSH_LEASE_SECONDS
+    replacement = await store.take_flush_lease(phone, expired_at)
+    assert replacement and replacement != first
+    await store.release_flush_lease(phone, first)
+    assert await store.take_flush_lease(phone, expired_at) is None
+    await store.release_flush_lease(phone, replacement)
+    assert await store.take_flush_lease(phone, expired_at)
 
 
 def test_sqs_flush_invokes_and_clears() -> None:

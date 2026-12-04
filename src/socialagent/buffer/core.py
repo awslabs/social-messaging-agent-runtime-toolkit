@@ -37,6 +37,9 @@ Two entry points:
 from __future__ import annotations
 
 import logging
+import time
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 
 from socialagent.config import SocialAgentConfig
@@ -161,6 +164,17 @@ class MessageBuffer:
     ) -> IngestResult:
         """Backward-compatible wrapper: buffer a text message."""
         return await self.ingest(phone, message_id, text, now, msg_type="text")
+
+    @asynccontextmanager
+    async def flush_lease(self, phone: str) -> AsyncIterator[None]:
+        """Serialize snapshot, invocation and cleanup for one sender."""
+        holder = await self._store.take_flush_lease(phone, int(time.time()))
+        if holder is None:
+            raise RuntimeError("buffer flush already in progress; retry SQS delivery")
+        try:
+            yield
+        finally:
+            await self._store.release_flush_lease(phone, holder)
 
     async def should_flush(
         self, phone: str, scheduled_seq: int, now: float
