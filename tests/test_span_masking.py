@@ -15,7 +15,7 @@ ends, for any framework, the way ``install_log_masking`` does for ``logging``.
 from __future__ import annotations
 
 import builtins
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 import sys
 from pathlib import Path
 
@@ -381,7 +381,10 @@ def test_bytes_and_other_sequences(unpatched):
     from collections import deque
 
     assert _span_masking._masked_value(deque([PHONE, 1])) == ("+...0100", 1)
-    assert _span_masking._masked_value(b"525555550100") == b"525555550100"
+    # bytes is a sequence too, but not of text the masking can cut; the SDK
+    # 1.44 turns it into text, so it is refused (and dropped by the guard).
+    with pytest.raises(TypeError):
+        _span_masking._masked_value(b"525555550100")
 
 
 class _BrokenSequence(Sequence):
@@ -478,3 +481,258 @@ def test_a_self_referencing_value_is_dropped_not_followed_forever(unpatched, spa
     event = _exception_event(exporter.get_finished_spans()[0])
     assert "loop" not in event
     assert event["exception.message"] == "for +...0100"
+
+
+# ── review notes on #260 ──────────────────────────────────────────────────────
+
+
+def test_a_number_used_as_a_mapping_key_is_masked(unpatched, spans):
+    """SDK 1.45 keeps a nested mapping, keys and all, so a number used as a key
+    went out in full while every value beside it was masked."""
+    _span_masking.install_span_masking()
+    tracer, exporter = spans
+    with tracer.start_as_current_span("tool") as span:
+        span.record_exception(
+            ValueError("send failed"),
+            attributes={"results": {PHONE: "failed", "deep": {PHONE: [PHONE]}}},
+        )
+    assert _span_masking._masked_value({PHONE: {PHONE: 1}}) == {
+        "+...0100": {"+...0100": 1}
+    }
+    _no_number(exporter)
+
+
+class _Recipient:
+    def __repr__(self) -> str:
+        return f"Recipient({PHONE})"
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        ValueError(f"for {PHONE}"),
+        PHONE.encode(),
+        bytearray(PHONE.encode()),
+        _Recipient(),
+        {(PHONE,): "failed"},
+    ],
+    ids=["exception", "bytes", "bytearray", "custom-repr", "tuple-key"],
+)
+def test_a_value_of_another_type_is_dropped_not_sent_as_text(unpatched, spans, value):
+    """The SDK turns an exception or an object with its own repr into text
+    (1.45), and bytes too (1.44), after the masking has passed it on; a mapping
+    key that is not a string or a plain value is not masked, so it goes too."""
+    _span_masking.install_span_masking()
+    tracer, exporter = spans
+    with tracer.start_as_current_span("tool") as span:
+        span.record_exception(ValueError("send failed"), attributes={"to": value})
+        span.add_event(
+            "exception", {"exception.message": "send failed", "nested": [value]}
+        )
+    for event in exporter.get_finished_spans()[0].events:
+        assert "to" not in event.attributes and "nested" not in event.attributes
+    _no_number(exporter)
+
+
+def test_none_booleans_and_numbers_are_kept(unpatched):
+    value = {"n": None, "ok": True, "count": 3, "ratio": 0.5, "list": [1, False]}
+    assert _span_masking._masked_value(value) == {**value, "list": (1, False)}
+
+
+def _nested(depth: int):
+    value = PHONE
+    for _ in range(depth):
+        value = [value]
+    return value
+
+
+def test_the_depth_bound_is_sixteen_levels(unpatched):
+    assert _span_masking._masked_value(_nested(16)) == _nested_tuple(16)
+    with pytest.raises(ValueError, match="too deeply"):
+        _span_masking._masked_value(_nested(17))
+
+
+def _nested_tuple(depth: int):
+    value = "+...0100"
+    for _ in range(depth):
+        value = (value,)
+    return value
+
+
+def test_a_value_too_large_to_mask_is_dropped_quickly(unpatched, spans):
+    """Sixteen levels of ten references each stay within the depth bound but
+    hold 10**16 strings; the count of visited values stops the walk."""
+    import threading
+
+    wide = [PHONE] * 10
+    for _ in range(15):
+        wide = [wide] * 10
+    _span_masking.install_span_masking()
+    tracer, exporter = spans
+
+    def record() -> None:
+        with tracer.start_as_current_span("tool") as span:
+            span.record_exception(ValueError(f"for {PHONE}"), attributes={"wide": wide})
+
+    # A thread, so a walk that never ends fails the test instead of hanging it.
+    worker = threading.Thread(target=record, daemon=True)
+    worker.start()
+    worker.join(timeout=2)
+    assert not worker.is_alive(), "masking was still walking the value after 2 s"
+    event = _exception_event(exporter.get_finished_spans()[0])
+    assert "wide" not in event
+    assert event["exception.message"] == "for +...0100"
+
+
+class _AttributesFailFirstRead(Mapping):
+    """A mapping whose first read fails and later reads succeed, as
+    ``_FirstReadFails`` does one level down."""
+
+    def __init__(self, items):
+        self._items, self.failed = dict(items), False
+
+    def __iter__(self):
+        if not self.failed:
+            self.failed = True
+            raise RuntimeError("first read fails")
+        return iter(self._items)
+
+    def __getitem__(self, key):
+        return self._items[key]
+
+    def __len__(self) -> int:
+        return len(self._items)
+
+
+def test_attributes_that_fail_on_their_first_read_are_dropped(unpatched, spans):
+    """When the whole mapping failed to read, add_event handed the original to
+    the SDK, whose second read succeeded, so ``exception.message`` went out in
+    full."""
+    attributes = _AttributesFailFirstRead(
+        {"exception.message": f"bad recipient {PHONE}"}
+    )
+    _span_masking.install_span_masking()
+    tracer, exporter = spans
+    with tracer.start_as_current_span("tool") as span:
+        span.add_event("exception", attributes)
+    assert attributes.failed
+    _no_number(exporter)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        {PHONE, f"for {PHONE}"},
+        frozenset([PHONE]),
+        [{PHONE}],
+        {"to": frozenset([PHONE])},
+    ],
+    ids=["set", "frozenset", "set-in-a-list", "frozenset-in-a-mapping"],
+)
+def test_a_set_is_masked_into_a_tuple(unpatched, spans, value):
+    """The SDK accepts a set and calls ``__str__`` on it, so its numbers went
+    out whole; each item is masked and the set kept as a tuple, as a sequence
+    is (#260 review)."""
+    _span_masking.install_span_masking()
+    tracer, exporter = spans
+    with tracer.start_as_current_span("tool") as span:
+        span.record_exception(ValueError("send failed"), attributes={"to": value})
+    event = _exception_event(exporter.get_finished_spans()[0])
+    # SDK 1.44 drops a nested container itself; 1.45 keeps it, masked.
+    if isinstance(value, (set, frozenset)) or "to" in event:
+        assert "+...0100" in str(event["to"])
+    _no_number(exporter)
+
+
+def test_a_set_becomes_a_tuple_of_masked_items(unpatched):
+    assert _span_masking._masked_value(frozenset([PHONE])) == ("+...0100",)
+    assert sorted(_span_masking._masked_value({PHONE, "x"})) == ["+...0100", "x"]
+
+
+def test_two_keys_that_mask_alike_drop_the_attribute(unpatched, spans):
+    """Two numbers with the same last four digits mask to one key: rather than
+    one value overwriting the other, the attribute is dropped, as a value too
+    deep to mask is."""
+    other = "+15555550100"
+    assert _span_masking.mask_phone(other) == _span_masking.mask_phone(PHONE)
+    _span_masking.install_span_masking()
+    tracer, exporter = spans
+    with tracer.start_as_current_span("tool") as span:
+        span.record_exception(
+            ValueError("send failed"),
+            attributes={"results": {PHONE: "failed", other: "sent"}, "n": 2},
+        )
+    event = _exception_event(exporter.get_finished_spans()[0])
+    assert "results" not in event
+    assert event["n"] == 2
+    _no_number(exporter)
+
+
+def test_plain_mapping_keys_are_kept(unpatched):
+    assert _span_masking._masked_value({1: PHONE, None: "x", 2.5: True}) == {
+        1: "+...0100",
+        None: "x",
+        2.5: True,
+    }
+
+
+def test_a_number_used_as_an_attribute_name_is_masked(unpatched, spans):
+    """The attributes mapping's own keys were the one level whose keys went out
+    as written, on ``record_exception`` and on a hand-added event alike."""
+    _span_masking.install_span_masking()
+    tracer, exporter = spans
+    with tracer.start_as_current_span("tool") as span:
+        span.record_exception(
+            ValueError("send failed"), attributes={f"to.{PHONE}": "failed"}
+        )
+        span.add_event("exception", {f"to.{PHONE}": "failed", "n": 1})
+    events = [dict(e.attributes) for e in exporter.get_finished_spans()[0].events]
+    assert all("to.+...0100" in event for event in events)
+    _no_number(exporter)
+
+
+def test_attribute_names_that_are_not_text_or_mask_alike_are_dropped(unpatched):
+    other = "+15555550100"
+    masked = _span_masking._masked_attributes(
+        {(PHONE,): 1, f"a{PHONE}": 2, f"a{other}": 3, "keep": 4}
+    )
+    assert masked == {"keep": 4}
+
+
+def test_nested_keys_that_the_sdk_would_store_as_one_drop_the_value(unpatched):
+    with pytest.raises(ValueError, match="same text"):
+        _span_masking._masked_value({"1": "a", 1: "b"})
+
+
+def test_a_memoryview_is_dropped_not_sent_as_byte_codes(unpatched, spans):
+    _span_masking.install_span_masking()
+    tracer, exporter = spans
+    with tracer.start_as_current_span("tool") as span:
+        span.record_exception(
+            ValueError("x"), attributes={"raw": memoryview(PHONE.encode()), "n": 1}
+        )
+    event = _exception_event(exporter.get_finished_spans()[0])
+    assert "raw" not in event and event["n"] == 1
+    assert str(tuple(PHONE.encode())) not in exporter.get_finished_spans()[0].to_json()
+
+
+class _EmptyOnce(dict):
+    """Reads as empty the first time it is asked, and full after."""
+
+    asked = 0
+
+    def __len__(self) -> int:
+        type(self).asked += 1
+        return 0 if type(self).asked == 1 else super().__len__()
+
+
+def test_attributes_that_read_empty_once_never_go_out_unmasked(unpatched, spans):
+    _EmptyOnce.asked = 0
+    _span_masking.install_span_masking()
+    tracer, exporter = spans
+    with tracer.start_as_current_span("tool") as span:
+        span.add_event(
+            "exception", _EmptyOnce({"exception.message": f"bad recipient {PHONE}"})
+        )
+    assert _EmptyOnce.asked >= 1
+    _no_number(exporter)

@@ -33,37 +33,88 @@ _EXCEPTION_EVENT = "exception"
 _MASKING_MARKER = "_socialagent_masks_phone_numbers"
 
 
-# Deeper than any attribute a framework records; a value nested further, or
-# one that contains itself, raises here and the per-value guard drops it.
+# Deeper and larger than any attribute a framework records. A value nested more
+# than 16 containers deep, or holding more values in all (one that refers to the
+# same list ten times at each level stays shallow but holds 10**16 strings),
+# raises here and the per-value guard drops it; so does one that contains itself.
 _MAX_DEPTH = 16
+_MAX_VALUES = 10_000
+
+# Kept as they are, as on main: the SDK stores none of them as text. A phone
+# number held as an int is one of them, and is not masked: the masking covers
+# the text an error or a caller writes.
+_PLAIN = (bool, int, float, type(None))
 
 
-def _masked_value(value: Any, depth: int = 0) -> Any:
-    """A string masked, and every string nested in a mapping or a sequence (the
-    SDK stores both as attribute values), each sequence as a tuple, which is how
-    the SDK stores one; bytes and anything else as it is."""
+def _masked_value(value: Any, depth: int = 0, seen: list[int] | None = None) -> Any:
+    """A string masked; a sequence, set or frozenset as a tuple of masked values,
+    which is how the SDK stores a sequence (it would turn a set into text); a
+    mapping with every value masked, and every string key, at any depth;
+    ``None``, a bool, an int or a float as it is.
+
+    A value of any other type raises, so the per-value guard drops the
+    attribute: the SDK may turn it into text after this has passed it on (an
+    exception, ``bytes`` on 1.44, an object with its own ``repr``). So does a
+    mapping key that is not a string or one of those plain values, and two keys
+    whose text is the same once masked, rather than one value overwriting the
+    other; and a value with something more than 16 containers deep, or more
+    than 10,000 items and containers in all."""
+    if seen is None:
+        seen = [0]
+    seen[0] += 1
+    if seen[0] > _MAX_VALUES:
+        raise ValueError("attribute value too large to mask")
     if depth > _MAX_DEPTH:
         raise ValueError("attribute value nested too deeply to mask")
+    if isinstance(value, _PLAIN):
+        return value
     if isinstance(value, str):
         return mask_phone(value)
     if isinstance(value, Mapping):
-        return {key: _masked_value(item, depth + 1) for key, item in value.items()}
-    if isinstance(value, Sequence) and not isinstance(value, (bytes, bytearray)):
-        return tuple(_masked_value(item, depth + 1) for item in value)
-    return value
+        masked: dict[Any, Any] = {}
+        # The SDK may store a key as its text, so "1" and 1 are one key.
+        names: set[str] = set()
+        for key, item in value.items():
+            if isinstance(key, str):
+                key = mask_phone(key)
+            elif not isinstance(key, _PLAIN):
+                raise TypeError(
+                    f"cannot mask a mapping key of type {type(key).__name__}"
+                )
+            if str(key) in names:
+                raise ValueError("two mapping keys mask to the same text")
+            names.add(str(key))
+            masked[key] = _masked_value(item, depth + 1, seen)
+        return masked
+    if isinstance(value, (set, frozenset)) or (
+        isinstance(value, Sequence)
+        and not isinstance(value, (bytes, bytearray, memoryview))
+    ):
+        return tuple(_masked_value(item, depth + 1, seen) for item in value)
+    raise TypeError(f"cannot mask an attribute value of type {type(value).__name__}")
 
 
-def _masked_attributes(attributes: Any) -> Any:
-    """``attributes`` with every string value masked; anything else as it is.
+def _masked_attributes(attributes: Any) -> dict[str, Any]:
+    """``attributes`` with every name and value masked (see :func:`_masked_value`).
 
-    Each value is masked on its own: one that cannot be masked is dropped,
-    rather than every attribute going on unmasked."""
+    Each attribute is masked on its own: one whose value cannot be masked, whose
+    name is not a string, or whose masked name another attribute's also masks
+    to, is dropped, rather than every attribute going on unmasked. Empty, or
+    unreadable, gives ``{}``, never the original, which the SDK would read again."""
     if not attributes:
-        return attributes
-    masked = {}
+        return {}
+    masked: dict[str, Any] = {}
+    collided: set[str] = set()
     for key, value in dict(attributes).items():
+        if not isinstance(key, str):
+            continue  # the SDK would write the key's own text
+        name = mask_phone(key)
+        if name in masked or name in collided:
+            masked.pop(name, None)
+            collided.add(name)
+            continue
         try:
-            masked[key] = _masked_value(value)
+            masked[name] = _masked_value(value)
         except Exception:  # noqa: BLE001 - a value that cannot be read is dropped
             continue
     return masked
@@ -102,12 +153,14 @@ def install_span_masking() -> None:
     installs, before or after this runs):
 
     - ``record_exception``: ``exception.message`` and ``exception.stacktrace``
-      are masked, as is any string attribute the caller passes. The SDK's own
+      are masked, as is every attribute the caller passes (a value that
+      cannot be masked is dropped). The SDK's own
       method raises when the exception cannot print; this one records it as
       ``<unprintable exception>`` instead.
     - ``set_status``: the description, given as a ``Status`` or a string.
-    - ``add_event``: the string attributes of an ``exception`` event added by
-      hand; other events are left as they are.
+    - ``add_event``: the attributes of an ``exception`` event added by hand,
+      the same way, and none at all when they cannot be read; other events
+      are left as they are.
 
     The text is masked before the span ends, so every exporter and processor
     sees only the masked form. A wrapper another library put on these methods
@@ -169,8 +222,10 @@ def install_span_masking() -> None:
         if name == _EXCEPTION_EVENT:
             try:
                 attributes = _masked_attributes(attributes)
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception:  # noqa: BLE001 - attributes that cannot be read are dropped
+                # Not the original: the SDK reads it again, and a mapping that
+                # failed only on its first read would go out unmasked.
+                attributes = {}
         return sdk_add_event(self, name, attributes, timestamp)
 
     for wrapper in (record_exception, set_status, add_event):

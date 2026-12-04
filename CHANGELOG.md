@@ -5,7 +5,7 @@ All notable changes to SMART, the Social Messaging Agent Runtime Toolkit, are re
 ## [Unreleased]
 
 ### Fixed
-- The agent runtime's span masking also masks every string nested in a mapping or sequence attribute, at any depth, as OpenTelemetry SDK 1.45 stores them; it masked strings only one level deep. A value nested more than 16 levels deep, or one that contains itself, is dropped. It reaches an existing project only when its vendored `socialagent_runtime/` is replaced (`socialagent runtime update`) (#226).
+- The agent runtime's span masking also masks every string nested in a mapping or sequence attribute, at any depth, as OpenTelemetry SDK 1.45 stores them, mapping keys and sets included (a set is kept as a tuple, as a sequence is, where the SDK would have turned it into text); it masked strings only one level deep. A value with something more than 16 containers deep, more than 10,000 items and containers in all, or itself inside it is dropped, and so is a value of any other type, which the SDK may turn into text after the masking (an exception, `bytes` on 1.44, an object with its own `repr`), and a mapping whose keys would mask to the same text. Attribute names are masked too, and one that is not a string is dropped. An `exception` event added by hand whose attributes cannot be read goes out with none, rather than with the original. It reaches an existing project only when its vendored `socialagent_runtime/` is replaced (`socialagent runtime update`) (#226).
 
 ## [2026.12.0] - 2026-12-01
 
