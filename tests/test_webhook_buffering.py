@@ -97,6 +97,22 @@ def test_text_inbound_buffers_and_enqueues_without_invoking() -> None:
     invoke.assert_not_called()  # runtime NOT invoked on the buffering path
 
 
+def test_quoted_text_buffers_the_reply_target() -> None:
+    message = _text_msg()
+    message.reply_to = "wamid.quoted"
+    fake = _fake_buffer(enabled=True)
+    with (
+        patch("socialagent.handlers.webhook.MessageBuffer", return_value=fake),
+        patch("socialagent.handlers.webhook.send_flush", new=AsyncMock()),
+    ):
+        result = make_webhook_handler(_config(), _provider(message))({})
+
+    assert result["body"] == "buffered"
+    assert fake.ingest_text.await_args.kwargs["metadata"] == {
+        "reply_to": "wamid.quoted"
+    }
+
+
 def test_text_inbound_is_marked_read_before_it_is_buffered() -> None:
     """Each buffered message gets its read receipt + typing indicator at ingest.
 
@@ -353,3 +369,17 @@ def test_synth_flush_message_carries_last_id_and_combined_text() -> None:
     assert m.type == MessageType.TEXT
     assert m.text == "a\nb"
     assert m.timestamp is not None
+
+
+def test_synth_flush_message_keeps_the_last_messages_reply_target() -> None:
+    first = {"message_id": "m1", "metadata": {"reply_to": "older"}}
+    last = {"message_id": "m2", "metadata": {"reply_to": "latest"}}
+    assert (
+        _synth_flush_message("+15555550100", [first, last], "hi").reply_to == "latest"
+    )
+    assert (
+        _synth_flush_message(
+            "+15555550100", [last, {"message_id": "m3"}], "hi"
+        ).reply_to
+        is None
+    )

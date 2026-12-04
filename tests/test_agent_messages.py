@@ -12,6 +12,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from socialagent.messages import buttons
+
 _AGENT_PATH = str(Path(__file__).parent.parent / "packages" / "socialagent-runtime")
 if _AGENT_PATH not in sys.path:
     sys.path.insert(0, _AGENT_PATH)
@@ -37,6 +39,25 @@ def test_buttons_builder() -> None:
     btns = msg["payload"]["interactive"]["action"]["buttons"]
     assert len(btns) == 2
     assert btns[0]["reply"]["title"] == "Opción A"
+    assert [button["reply"]["id"] for button in btns] == ["0", "1"]
+
+
+@pytest.mark.parametrize("builder", [messages_mod.buttons, buttons])
+def test_buttons_use_caller_supplied_ids(builder) -> None:
+    msg = builder("Confirm?", ["Yes", "No"], button_ids=["yes-test", "no-test"])
+    payload = msg["payload"] if isinstance(msg, dict) else msg.payload
+    btns = payload["interactive"]["action"]["buttons"]
+    assert [button["reply"]["id"] for button in btns] == ["yes-test", "no-test"]
+
+
+@pytest.mark.parametrize("builder", [messages_mod.buttons, buttons])
+@pytest.mark.parametrize(
+    "button_ids",
+    [[], ["yes", "yes"], ["", "no"], [" yes", "no"], ["y" * 257, "no"], [0, "no"]],
+)
+def test_buttons_reject_invalid_caller_supplied_ids(builder, button_ids) -> None:
+    with pytest.raises(ValueError, match="button ids"):
+        builder("Confirm?", ["Yes", "No"], button_ids=button_ids)
 
 
 def test_buttons_optional_header_footer() -> None:

@@ -75,6 +75,13 @@ Every invocation receives:
 }
 ```
 
+WhatsApp replies can include two optional fields in `payload["socialagent"]`.
+
+- `reply_id` is the tapped reply button or list row's ID. For a template quick reply, it is the button payload. The text prompt still contains the visible title.
+- `reply_to` is the WhatsApp message ID from `context.id`. It identifies the original message, while `message_id` identifies the incoming reply.
+
+Read these values with `.get()` and pass them through your agent's invocation state if a tool needs them. For buffered text, `reply_to` belongs to the last message in the burst, just like `message_id`.
+
 ## Strands
 
 Use `create_session_manager` to wire AgentCore Memory into Strands automatically. The session manager handles reading history and writing new turns. If any tool can send a message, run the agent inside `socialagent_notify_context()` and return its queue as the `outbound_messages` of a `SocialAgentResponse`: messages a tool sends mid-turn are then queued and delivered by the webhook after the turn, so none is written into the session between a `toolUse` and its `toolResult` (see [In-Band vs Out-of-Band Notify Paths](architecture.md#in-band-vs-out-of-band-notify-paths)). `outbound_messages` is optional: an entrypoint whose tools never send can return just the `result`, as the `minimal` blueprint's `{"result": ...}` does.
@@ -187,6 +194,8 @@ uv run socialagent recipe add rich-messages
 ```
 
 `attach_interactive` builds the interactive payload and queues it through `socialagent_notify_context()`. The webhook delivers the queued rich message(s) first, then your agent's plain-text reply. The reply text may be empty: the queued messages are then the whole reply. The generic error is sent only when none of them went out. The `personal-assistant` blueprint ships with this recipe pre-wired. See [Notifications](notifications.md) for the in-band queueing model and [Media Handling](media.md) for media messages.
+
+Call `messages.buttons(body, options, button_ids=[...])` from a tool when each response needs an ID tied to a specific question. Supply one unique ID per option, each 1–256 characters with no leading or trailing whitespace. Omitting `button_ids` assigns the usual positional IDs `"0"`, `"1"`, and so on. Existing projects need to replace their vendored `socialagent_runtime/` with `socialagent runtime update` to use the new builder argument.
 
 To post-process the text reply or swap in a rich message instead, use `@app.after_invoke`:
 

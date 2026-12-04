@@ -22,6 +22,8 @@ The buffer never sits *in front of* the webhook. Inbound messages still arrive
 synchronously; an **SQS-delayed flush** acts as the debounce timer off to the
 side.
 
+The combined invocation's `socialagent.message_id` and optional `socialagent.reply_to` describe the last message in the burst.
+
 ```
 INBOUND (per message, synchronous):
   EUM → SNS → webhook Lambda

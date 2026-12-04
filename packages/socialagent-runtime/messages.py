@@ -32,7 +32,14 @@ def text(body: str) -> dict:
     return {"type": "text", "payload": {"text": {"body": body}}}
 
 
-def buttons(body: str, options: list[str], header: str = "", footer: str = "") -> dict:
+def buttons(
+    body: str,
+    options: list[str],
+    header: str = "",
+    footer: str = "",
+    *,
+    button_ids: list[str] | None = None,
+) -> dict:
     """Build an interactive reply-buttons message.
 
     Args:
@@ -40,6 +47,7 @@ def buttons(body: str, options: list[str], header: str = "", footer: str = "") -
         options: 1-3 distinct button labels (each max 20 chars).
         header: Optional header text (max 60 chars).
         footer: Optional footer text (max 60 chars).
+        button_ids: Optional distinct ids, one per label. Defaults to "0", "1", …
     """
     _check(1 <= len(options) <= 3, f"buttons requires 1-3 options, got {len(options)}")
     # WhatsApp requires interactive body text of 1-1024 chars. An empty body would
@@ -53,6 +61,20 @@ def buttons(body: str, options: list[str], header: str = "", footer: str = "") -
     _check(
         len(set(options)) == len(options), f"button labels must be unique: {options}"
     )
+    if button_ids is None:
+        button_ids = [str(i) for i in range(len(options))]
+    else:
+        _check(
+            len(button_ids) == len(options), "button ids must match the option count"
+        )
+        _check(
+            all(
+                isinstance(id_, str) and 1 <= len(id_) <= 256 and id_ == id_.strip()
+                for id_ in button_ids
+            ),
+            "button ids must be 1–256 character strings without leading or trailing whitespace",
+        )
+        _check(len(set(button_ids)) == len(button_ids), "button ids must be unique")
     if header:
         _check(len(header) <= 60, f"buttons header exceeds 60 chars ({len(header)})")
     if footer:
@@ -62,8 +84,8 @@ def buttons(body: str, options: list[str], header: str = "", footer: str = "") -
         "body": {"text": body},
         "action": {
             "buttons": [
-                {"type": "reply", "reply": {"id": str(i), "title": opt}}
-                for i, opt in enumerate(options)
+                {"type": "reply", "reply": {"id": id_, "title": opt}}
+                for id_, opt in zip(button_ids, options, strict=True)
             ]
         },
     }

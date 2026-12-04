@@ -182,7 +182,7 @@ def _build_socialagent_payload(
     ``attachments`` is only present when the webhook staged an image or document
     (``inbound_attachments_enabled``); ``prompt`` is always the full text fallback,
     so a runtime that ignores the key behaves as before and the payload version
-    does not change.
+    does not change. Reply identifiers are also optional provider metadata.
     """
     actor_id = actor_id_for_phone(message.sender)
     session_id = session_id_for_phone(message.sender)
@@ -201,6 +201,9 @@ def _build_socialagent_payload(
     }
     if attachments:
         payload["attachments"] = attachments
+    for key, value in (("reply_id", message.reply_id), ("reply_to", message.reply_to)):
+        if isinstance(value, str) and value:
+            payload["socialagent"][key] = value
     return payload
 
 
@@ -526,16 +529,17 @@ def _synth_flush_message(
 ) -> InboundMessage:
     """Build a synthetic text InboundMessage representing a coalesced burst.
 
-    Carries the last buffered message's id so the runtime payload references a
-    real wamid, and the combined text as the prompt.
+    Carries the last buffered message's id and reply target alongside the
+    combined text.
     """
-    last_id = messages[-1].get("message_id", "") if messages else ""
+    last = messages[-1] if messages else {}
     return InboundMessage(
-        id=last_id,
+        id=last.get("message_id", ""),
         sender=phone,
         timestamp=datetime.now(timezone.utc),
         type=MessageType.TEXT,
         text=prompt,
+        reply_to=(last.get("metadata") or {}).get("reply_to"),
     )
 
 
@@ -738,8 +742,18 @@ def make_webhook_handler(
             # leaves the text unanswered with no word to the user. Say so instead;
             # a text stored before the enqueue failed goes out with the next one.
             try:
+                reply_to = message.reply_to
+                metadata = (
+                    {"reply_to": reply_to}
+                    if isinstance(reply_to, str) and reply_to
+                    else None
+                )
                 ingest = await buffer.ingest_text(
-                    message.sender, message.id, message.text, time.time()
+                    message.sender,
+                    message.id,
+                    message.text,
+                    time.time(),
+                    metadata=metadata,
                 )
                 await send_flush(config, message.sender, ingest.seq)
             except Exception as exc:

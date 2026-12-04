@@ -76,6 +76,8 @@ You: 2
 
 The selection is sent as the next message tagged the way the webhook tags a real tap: `[Button reply: 🌤️ Clima]` for buttons (and for bullet-point options), `[List reply: …]` for list rows, with `message_type` set to `button_reply` or `list_reply`.
 
+Selections from actual buttons or list rows also carry the configured ID as `socialagent.reply_id`. Plain-text bullets have no ID, and the local simulator has no WhatsApp message ID for `reply_to`.
+
 ## Notifications
 
 When your agent calls `notify.send_text/send_template/send_message`, the message is shown as a yellow panel after the agent turn:

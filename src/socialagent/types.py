@@ -100,6 +100,7 @@ class InboundMessage:
     )
     forwarded: bool = False
     raw: dict = field(default_factory=dict)  # Original provider payload
+    reply_id: str | None = None  # Button or list-row id, or template button payload
 
 
 @dataclass

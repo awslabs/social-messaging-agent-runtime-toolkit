@@ -23,6 +23,7 @@ from socialagent.handlers.webhook import (
     _is_retryable,
     make_webhook_handler,
 )
+from socialagent.providers.utils import parse_message
 from socialagent.types import InboundMessage, MessageType, OutboundMessage, StatusUpdate
 from socialagent.utils.phone import actor_id_for_phone, session_id_for_phone
 from datetime import UTC, datetime
@@ -77,6 +78,61 @@ def test_build_socialagent_payload_structure() -> None:
     assert socialagent["session_id"] == session_id_for_phone("+525555550100")
     assert socialagent["message_id"] == "wamid.1"
     assert socialagent["message_type"] == "text"
+    assert "reply_id" not in socialagent
+    assert "reply_to" not in socialagent
+
+
+@pytest.mark.parametrize(
+    ("content", "reply_id", "message_type"),
+    [
+        (
+            {
+                "type": "interactive",
+                "interactive": {
+                    "type": "button_reply",
+                    "button_reply": {"id": "cancel-yes-test", "title": "Yes"},
+                },
+            },
+            "cancel-yes-test",
+            "button_reply",
+        ),
+        (
+            {
+                "type": "interactive",
+                "interactive": {
+                    "type": "list_reply",
+                    "list_reply": {"id": "morning-test", "title": "Morning"},
+                },
+            },
+            "morning-test",
+            "list_reply",
+        ),
+        (
+            {"type": "button", "button": {"payload": "accept-test", "text": "Yes"}},
+            "accept-test",
+            "button_reply",
+        ),
+        ({"type": "text", "text": {"body": "Hi"}}, None, "text"),
+    ],
+)
+def test_reply_context_reaches_the_runtime(content, reply_id, message_type):
+    message = parse_message(
+        {
+            "id": "wamid.inbound",
+            "from": "15555550100",
+            "timestamp": "1700000000",
+            "context": {"id": "wamid.original"},
+            **content,
+        }
+    )
+    info = _build_socialagent_payload(message, _config(), "prompt")["socialagent"]
+    assert info["message_id"] == "wamid.inbound"
+    assert info["message_type"] == message_type
+    assert info["reply_to"] == "wamid.original"
+    if reply_id is None:
+        assert "reply_id" not in info
+    else:
+        assert info["reply_id"] == reply_id
 
 
 def test_build_socialagent_payload_empty_text_becomes_empty_string() -> None:

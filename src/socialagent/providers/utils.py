@@ -159,14 +159,19 @@ def parse_message(msg: dict) -> InboundMessage:
     ts = datetime.fromtimestamp(int(msg["timestamp"]), tz=UTC)
     raw_type = msg.get("type", "text")
 
+    reply_id = None
     if raw_type == "interactive":
-        msg_type = _INTERACTIVE_TYPES.get(
-            msg.get("interactive", {}).get("type", ""), MessageType.LIST_REPLY
-        )
+        interactive = msg.get("interactive") or {}
+        interactive_type = interactive.get("type", "")
+        msg_type = _INTERACTIVE_TYPES.get(interactive_type, MessageType.LIST_REPLY)
+        if interactive_type in ("button_reply", "list_reply"):
+            reply_id = (interactive.get(interactive_type) or {}).get("id")
     else:
         msg_type = TYPE_MAP.get(raw_type, MessageType.TEXT)
+        if raw_type == "button":
+            reply_id = (msg.get("button") or {}).get("payload")
 
-    context = msg.get("context", {})
+    context = msg.get("context") or {}
     return InboundMessage(
         id=msg["id"],
         sender=sender,
@@ -180,6 +185,7 @@ def parse_message(msg: dict) -> InboundMessage:
         reply_to=context.get("id"),
         forwarded=context.get("forwarded", False),
         raw=msg,
+        reply_id=reply_id if isinstance(reply_id, str) else None,
     )
 
 
