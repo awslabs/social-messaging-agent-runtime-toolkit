@@ -6,6 +6,7 @@ Phone number normalization and ID derivation for socialagent-runtime.
 """
 
 import logging
+import bisect
 import re
 import traceback
 
@@ -92,10 +93,14 @@ def mask_phone(value: str | None) -> str:
     digits = re.sub(r"\D", "", text)
     if len(digits) >= 5 and _PHONE_SHAPED.fullmatch(text):
         return ("+" if text.startswith("+") else "") + "..." + digits[-4:]
+    # In order and apart, so each run needs only the last id starting before it:
+    # a line is masked in one pass however many ids and numbers it holds.
     kept = [m.span() for m in _KEPT_ID.finditer(text)]
+    starts = [start for start, _ in kept]
 
     def cut(m: re.Match) -> str:
-        if any(start <= m.start() and m.end() <= end for start, end in kept):
+        i = bisect.bisect_right(starts, m.start()) - 1
+        if i >= 0 and m.end() <= kept[i][1]:
             return m.group()
         return "..." + m.group()[-4:]
 

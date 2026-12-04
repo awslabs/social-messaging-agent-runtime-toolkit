@@ -1476,3 +1476,63 @@ def test_the_record_factory_cuts_a_number_glued_to_a_letter(
     )
     assert DIGITS not in record.getMessage()
     assert "...0100" in record.getMessage()
+
+
+@pytest.mark.parametrize(
+    "mask", [mask_phone, runtime_mask_phone], ids=["lambda", "runtime"]
+)
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("%2B123456789012345", "%2B...2345"),
+        (f"ts=17648064000001{DIGITS}", "ts=...0100"),
+        ("x123456789012345deadbeef", "x...2345deadbeef"),
+        ("deadbeef123456789012345_", "deadbeef...2345_"),
+        (
+            f"tel1{DIGITS}00000000-1234-1234-1234-123456789012",
+            "tel...0000-1234-1234-1234-...9012",
+        ),
+    ],
+    ids=[
+        "url-encoded-15-digit-number",
+        "digits-only-run-of-20-plus",
+        "hex-word-not-at-a-boundary-start",
+        "hex-word-not-at-a-boundary-end",
+        "uuid-shape-glued-to-a-number",
+    ],
+)
+def test_the_kept_id_rule_holds_at_its_edges(mask, text, expected):
+    """Each edge of ``_KEPT_ID`` that, moved, would keep a number whole: the
+    20-character minimum (``%2B`` and 15 digits is 17), the letter a hex token
+    needs, its word boundaries, and the bounds of the UUID form."""
+    assert mask(text) == expected
+
+
+@pytest.mark.parametrize(
+    "mask", [mask_phone, runtime_mask_phone], ids=["lambda", "runtime"]
+)
+@pytest.mark.parametrize("token", ["a1b2c3d4e5f678901234", "a1b2c3d4e5f6789012345"])
+def test_a_hex_token_of_20_or_21_characters_is_kept(mask, token):
+    assert mask(f"etag {token} ok") == f"etag {token} ok"
+
+
+@pytest.mark.parametrize(
+    "mask", [mask_phone, runtime_mask_phone], ids=["lambda", "runtime"]
+)
+def test_a_line_with_many_ids_and_numbers_is_masked_in_one_pass(mask):
+    """It runs on every log record: checking each number against every id made
+    a 1 MB line of message ids and timestamps take about a minute."""
+    import json
+    import time
+    import uuid
+
+    line = json.dumps(
+        [
+            {"messageId": str(uuid.uuid4()), "ts": 1764806400000 + i}
+            for i in range(10_000)
+        ]
+    )
+    started = time.monotonic()
+    masked = mask(line)
+    assert time.monotonic() - started < 2
+    assert "1764806400000" not in masked
