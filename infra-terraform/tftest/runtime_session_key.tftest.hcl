@@ -122,8 +122,8 @@ run "session_key_secret" {
     condition = [
       aws_secretsmanager_secret.runtime_session_key.name,
       tostring(aws_secretsmanager_secret.runtime_session_key.recovery_window_in_days),
-    ] == ["dev-session-test-runtime-session-key", "7"]
-    error_message = "The runtime session key is the stack's <env>-<project>-runtime-session-key secret, kept 7 days after a destroy, as the event API's webhook secret is."
+    ] == ["dev-session-test-runtime-session-key", "0"]
+    error_message = "The runtime session key is the stack's <env>-<project>-runtime-session-key secret, deleted at once on a destroy, so the stack can be created again under the same name."
   }
 
   assert {

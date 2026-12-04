@@ -659,13 +659,15 @@ resource "aws_secretsmanager_secret_version" "webhook_secret" {
 # so the id holds a keyed hash of the number, never the number. Only the
 # webhook and the scheduler Lambda may read it (modules/iam). Never rotated: a
 # new key only starts each user one new runtime session, and the conversation
-# history, kept under the AgentCore Memory ids, stays.
+# history, kept under the AgentCore Memory ids, stays. For the same reason a
+# destroy deletes it at once: a recovery window would keep nothing worth
+# restoring and would stop the stack from being created again under its name.
 # =============================================================================
 
 resource "aws_secretsmanager_secret" "runtime_session_key" {
   name                    = "${local.prefix}-runtime-session-key"
   description             = "Key of the HMAC that names each user's AgentCore Runtime session"
-  recovery_window_in_days = 7
+  recovery_window_in_days = 0
 }
 
 resource "random_password" "runtime_session_key" {
