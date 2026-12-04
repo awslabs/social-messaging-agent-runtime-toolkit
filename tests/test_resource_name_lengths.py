@@ -165,6 +165,11 @@ def _prefixes(directory: Path, env: str, project: str) -> dict[str, str]:
                     continue
                 match = _PREFIX_DEF.match(line.strip())
                 if match:
+                    # Terraform refuses a local defined twice in a module, so a
+                    # second one here is text the reader mistook for a key.
+                    assert match.group(1) not in found, (
+                        f"{directory.name}: {match.group(1)} read twice ({tf.name})"
+                    )
                     found[match.group(1)] = match.group(2)
     resolved: dict[str, str] = {}
     for name in ("prefix", "prefix_underscore", "prefix_s3"):

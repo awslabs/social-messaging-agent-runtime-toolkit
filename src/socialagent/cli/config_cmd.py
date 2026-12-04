@@ -87,7 +87,12 @@ def _cmd_init(args: argparse.Namespace) -> None:
         has_terraform = True
     except CliError:
         has_terraform = False
-    project_name = project_dir.name
+    # One project across its environments: another environment's file names
+    # it, as it does the templates and features; only a first file uses the
+    # directory's name.
+    project_name = (
+        _from_other_environments(project_dir, args.env, "project") or project_dir.name
+    )
     if not _schema._PROJECT_RE.fullmatch(project_name):
         # Every later command would refuse the file, so do not write it.
         raise CliError(
