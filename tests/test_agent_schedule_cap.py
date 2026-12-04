@@ -14,10 +14,12 @@ one turn could create as many schedules as the model asked for.
 from __future__ import annotations
 
 import asyncio
+import json
 import sys
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -83,12 +85,39 @@ class _FakeScheduler:
             self.schedules[kwargs["Name"]] = kwargs
 
 
+def _lambda_writes_to(client: _FakeScheduler):
+    """notify._invoke_notification as the notification Lambda answers the
+    ``schedule`` op: it creates the named schedule in ``client``, or updates
+    it, and answers 200 with the id."""
+
+    def invoke(payload: dict, invocation_type: str) -> dict:
+        assert payload["operation"] == "schedule"
+        assert invocation_type == "RequestResponse"
+        request = payload["data"]
+        kwargs = {
+            "Name": sched._schedule_name(request["schedule_id"]),
+            "ScheduleExpression": request["expression"],
+        }
+        try:
+            client.create_schedule(**kwargs)
+        except client.exceptions.ConflictException:
+            client.update_schedule(**kwargs)
+        body = {"statusCode": 200, "schedule_id": request["schedule_id"]}
+        raw = json.dumps(body).encode()
+        return {"Payload": SimpleNamespace(read=lambda: raw)}
+
+    return invoke
+
+
 @pytest.fixture
 def fake(monkeypatch: pytest.MonkeyPatch) -> _FakeScheduler:
     client = _FakeScheduler()
     monkeypatch.setattr(sched, "config", _ProdConfig())
     monkeypatch.setattr(sched, "_MAX_SCHEDULES", CAP)
     monkeypatch.setattr(sched, "_scheduler_client", lambda: client)
+    monkeypatch.setattr(
+        sched._notify, "_invoke_notification", _lambda_writes_to(client)
+    )
     return client
 
 

@@ -15,6 +15,7 @@ changes its offset.
 
 from __future__ import annotations
 
+import json
 import re
 import sys
 from datetime import UTC, datetime, timedelta, timezone
@@ -47,13 +48,58 @@ class _ProdConfig:
     region = "us-east-1"
 
 
+def _answer(payload: dict) -> dict:
+    body = {"statusCode": 200, "schedule_id": payload["data"]["schedule_id"]}
+    return {"Payload": MagicMock(read=lambda: json.dumps(body).encode())}
+
+
+def _op(call) -> dict:
+    """The request of one recorded ``schedule`` op call."""
+    payload = call.args[0]
+    assert payload["operation"] == "schedule"
+    return payload["data"]
+
+
+def _op_name(call) -> str:
+    return sched._schedule_name(_op(call)["schedule_id"])
+
+
+def _lambda_writes_to(client):
+    """notify._invoke_notification as the notification Lambda answers it,
+    writing the requested schedule into ``client`` (moto)."""
+
+    def invoke(payload, invocation_type):
+        request = payload["data"]
+        kwargs = {
+            "Name": sched._schedule_name(request["schedule_id"]),
+            "ScheduleExpression": request["expression"],
+            "FlexibleTimeWindow": {"Mode": "OFF"},
+            "Target": {
+                "Arn": _ProdConfig.scheduler_lambda_arn,
+                "RoleArn": _ProdConfig.scheduler_role_arn,
+                "Input": json.dumps(
+                    {"operation": request["operation"], "data": request["data"]}
+                ),
+            },
+        }
+        if "timezone" in request:
+            kwargs["ScheduleExpressionTimezone"] = request["timezone"]
+        try:
+            client.create_schedule(**kwargs)
+        except client.exceptions.ConflictException:
+            client.update_schedule(**kwargs)
+        return _answer(payload)
+
+    return invoke
+
+
 @pytest.fixture
 def created(monkeypatch):
-    """Deployed mode with the EventBridge call recorded instead of made."""
+    """Deployed mode with the schedule op request recorded instead of sent."""
     monkeypatch.setattr(sched, "config", _ProdConfig())
     monkeypatch.setattr(sched, "_count_user_schedules", lambda phone: 0)
-    recorder = MagicMock()
-    monkeypatch.setattr(sched, "_create_schedule", recorder)
+    recorder = MagicMock(side_effect=lambda payload, invocation_type: _answer(payload))
+    monkeypatch.setattr(sched._notify, "_invoke_notification", recorder)
     return recorder
 
 
@@ -164,7 +210,7 @@ async def _ids(calls: list[dict]) -> list[str]:
 async def test_same_data_at_different_times_gets_different_ids(created, calls):
     ids = await _ids(calls)
     assert ids[0] != ids[1]
-    names = [c.args[0] for c in created.call_args_list]
+    names = [_op_name(c) for c in created.call_args_list]
     assert names[0] != names[1]
     # The id keeps the shape ownership is read from.
     for sid, name in zip(ids, names):
@@ -204,7 +250,7 @@ async def test_the_same_delay_asked_again_later_is_a_second_schedule(created, cl
     assert first != second
     for sid in (first, second):
         assert _AUTO_ID.fullmatch(sid), sid
-    assert [c.args[1] for c in created.call_args_list] == [
+    assert [_op(c)["expression"] for c in created.call_args_list] == [
         "at(2026-10-10T10:30:05)",
         "at(2026-10-10T10:45:05)",
     ]
@@ -235,8 +281,10 @@ async def test_two_reminders_with_the_same_text_both_exist(monkeypatch):
     """End to end against a mocked EventBridge Scheduler: both are listed."""
     monkeypatch.setattr(sched, "config", _ProdConfig())
     with mock_aws():
+        client = boto3.client("scheduler", "us-east-1")
+        monkeypatch.setattr(sched, "_scheduler_client", lambda: client)
         monkeypatch.setattr(
-            sched, "_scheduler_client", lambda: boto3.client("scheduler", "us-east-1")
+            sched._notify, "_invoke_notification", _lambda_writes_to(client)
         )
         for hour in (14, 23):
             await sched.schedule(
@@ -256,8 +304,10 @@ async def test_two_reminders_with_the_same_text_both_exist(monkeypatch):
 async def test_two_reminders_with_the_same_delay_both_exist(monkeypatch, clock):
     monkeypatch.setattr(sched, "config", _ProdConfig())
     with mock_aws():
+        client = boto3.client("scheduler", "us-east-1")
+        monkeypatch.setattr(sched, "_scheduler_client", lambda: client)
         monkeypatch.setattr(
-            sched, "_scheduler_client", lambda: boto3.client("scheduler", "us-east-1")
+            sched._notify, "_invoke_notification", _lambda_writes_to(client)
         )
         for minute in (0, 15):
             clock.current = datetime(2026, 10, 10, 10, minute, 5, tzinfo=UTC)
@@ -283,6 +333,9 @@ async def test_a_recurring_schedule_is_read_in_its_time_zone(monkeypatch):
     with mock_aws():
         client = boto3.client("scheduler", "us-east-1")
         monkeypatch.setattr(sched, "_scheduler_client", lambda: client)
+        monkeypatch.setattr(
+            sched._notify, "_invoke_notification", _lambda_writes_to(client)
+        )
         sid = await sched.schedule(
             "reminder",
             PHONE,
@@ -302,7 +355,7 @@ async def test_a_recurring_schedule_is_read_in_its_time_zone(monkeypatch):
 @pytest.mark.asyncio
 async def test_without_a_time_zone_a_schedule_stays_utc(created):
     await sched.schedule("reminder", PHONE, data={"m": "x"}, cron="0 15 * * ? *")
-    assert created.call_args.kwargs["timezone"] is None
+    assert "timezone" not in _op(created.call_args)
 
 
 @pytest.mark.asyncio
@@ -314,8 +367,8 @@ async def test_a_naive_at_is_read_in_the_time_zone(created):
         at=datetime(2026, 11, 2, 9, 0),
         timezone="America/New_York",
     )
-    assert created.call_args.args[1] == "at(2026-11-02T09:00:00)"
-    assert created.call_args.kwargs["timezone"] == "America/New_York"
+    assert _op(created.call_args)["expression"] == "at(2026-11-02T09:00:00)"
+    assert _op(created.call_args)["timezone"] == "America/New_York"
 
 
 @pytest.mark.asyncio
@@ -325,8 +378,8 @@ async def test_an_aware_at_is_one_instant_whatever_the_time_zone(created):
     await sched.schedule(
         "reminder", PHONE, data={"m": "x"}, at=fire_at, timezone="Asia/Tokyo"
     )
-    assert created.call_args.args[1] == "at(2026-04-14T15:00:00)"
-    assert created.call_args.kwargs["timezone"] is None
+    assert _op(created.call_args)["expression"] == "at(2026-04-14T15:00:00)"
+    assert "timezone" not in _op(created.call_args)
 
 
 @pytest.mark.asyncio
@@ -386,7 +439,7 @@ async def test_without_a_tz_database_the_name_shape_still_guards(created, monkey
     await sched.schedule(
         "reminder", PHONE, data={}, cron="0 9 * * ? *", timezone="America/Bogota"
     )
-    assert created.call_args.kwargs["timezone"] == "America/Bogota"
+    assert _op(created.call_args)["timezone"] == "America/Bogota"
     with pytest.raises(ValueError, match="time zone"):
         await sched.schedule(
             "reminder", PHONE, data={}, cron="0 9 * * ? *", timezone="../etc/x"
