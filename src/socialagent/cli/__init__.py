@@ -185,6 +185,22 @@ def main() -> None:
         default="",
         help=_TF_DIR_HELP,
     )
+    p_cfg_import = cfg_sub.add_parser(
+        "import", help="Recover project configuration from a deployed stack"
+    )
+    p_cfg_import.add_argument(
+        "--from-stack", action="store_true", required=True, help="Read a deployed stack"
+    )
+    p_cfg_import.add_argument(
+        "--env", default="dev", choices=ENVIRONMENTS, help="Environment (default: dev)"
+    )
+    p_cfg_import.add_argument("--tf-dir", default="", help=_TF_DIR_HELP)
+    p_cfg_import.add_argument(
+        "--workspace", help="Terraform workspace (default: <project-directory>-<env>)"
+    )
+    p_cfg_import.add_argument(
+        "--force", action="store_true", help="Replace an existing config file"
+    )
     p_cfg_show = cfg_sub.add_parser("show", help="Show current config")
     p_cfg_show.add_argument(
         "--env", default="dev", choices=ENVIRONMENTS, help="Environment (default: dev)"
