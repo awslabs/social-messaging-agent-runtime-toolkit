@@ -4,9 +4,10 @@
 # by GitHub login, so keep the two in step. GitHub ignores an owner without write
 # access to the repository, so each login needs it.
 #
-# Each area below has one owner, for routing only. The branch protection on main
-# does not require code owners' review: it requires one approval from a
-# maintainer other than the author, so an owner who is away never blocks an area.
+# Each area below has one owner, for routing only. The rules on main do not
+# require code owners' review: they require one approval from a maintainer
+# other than the author and the last person to push, so an owner who is away
+# never blocks an area.
 # CONTRIBUTING.md ("Who reviews a pull request") says when a second reviewer is
 # required and who covers an area while its owner is away.
 

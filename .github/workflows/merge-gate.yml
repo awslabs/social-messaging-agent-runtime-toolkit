@@ -1,0 +1,190 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+name: Merge gate
+
+# A pull request into main that changes a path matched by GATED_PATHS cannot
+# merge until one of the merge-gate environment's required reviewers signs off
+# on its head commit. Each push starts a new run, so a
+# sign-off never covers a commit pushed after it. A sign-off does not count when
+# it comes from the pull request's author or from whoever started the run, or
+# when its comment does not name the head commit's full SHA.
+#
+# The required check is the merge-gate commit status. The first job sets it to
+# pending on the head commit and the last job sets the result, so it exists for
+# the whole run, also while the sign-off waits. While it is on the head commit,
+# a job of the same name in another workflow cannot release the merge: when a
+# check and a status share a name, both must pass. Before the first job sets it,
+# or if the run never starts, such a job alone would satisfy the check; a push
+# or a reopen starts a new run. A fork's token cannot set a status.
+#
+# pull_request_target, not pull_request: the run uses this file as it is on the
+# default branch, so a pull request cannot edit the gate that checks it, and an
+# outside contributor's run needs no approval before it reports. That is safe
+# only while no job checks out, builds or runs the pull request's code or puts
+# its text in a shell command: the jobs below read the pull request's files and
+# this run's approvals from the API, and nothing else.
+on:
+  pull_request_target: # zizmor: ignore[dangerous-triggers] reads metadata from the API only, never checks out the pull request
+    types: [opened, synchronize, reopened]
+
+permissions: {}
+
+env:
+  # A directory matches everything below it; the rest are single files.
+  # tests/test_merge_gate_workflow.py reads this value.
+  GATED_PATHS: '^((src|packages|blueprints|recipes|scripts|infra-terraform|socialagent-admin-console/(backend|infra-terraform)|\.github)(/|$)|(socialagent-admin-console/package(-lock)?\.json|pyproject\.toml|uv\.lock|\.ash\.yaml|Makefile|docs/threat-model\.(md|json))$)'
+
+# A new push cancels the run still waiting on the previous head.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  paths:
+    name: merge-gate-paths
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+      statuses: write
+    outputs:
+      gated: ${{ steps.paths.outputs.gated }}
+    steps:
+      - id: paths
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          gh api -X POST "repos/$REPO/statuses/$HEAD_SHA" -f context=merge-gate -f state=pending \
+            -f description="Checking the changed files" -f target_url="$RUN_URL" > /dev/null
+          gh api "repos/$REPO/pulls/$PR" > "$RUNNER_TEMP/pr.json"
+          # This workflow does not run when a pull request is retargeted, so a
+          # pass computed against another base would survive a move to main.
+          if [ "$(jq -r .base.ref "$RUNNER_TEMP/pr.json")" != main ]; then
+            echo "::error::This check passes only for pull requests into main. After retargeting to main, close and reopen the pull request so this check runs again."
+            exit 1
+          fi
+          if [ "$(jq -r .head.sha "$RUNNER_TEMP/pr.json")" != "$HEAD_SHA" ]; then
+            echo "::error::The pull request has a newer head commit; the run for that commit decides."
+            exit 1
+          fi
+          changed=$(jq -r .changed_files "$RUNNER_TEMP/pr.json")
+          case "$changed" in
+            '' | *[!0-9]*)
+              echo "::error::Could not read the number of changed files"
+              exit 1
+              ;;
+          esac
+          # The API lists at most 3000 files; past that the gate cannot see them all.
+          if [ "$changed" -ge 3000 ]; then
+            echo "::error::$changed changed files; the API lists at most 3000"
+            exit 1
+          fi
+          # One JSON line per file. A rename or copy counts at both ends, so
+          # moving a file out of a gated path is gated too.
+          gh api --paginate "repos/$REPO/pulls/$PR/files?per_page=100" \
+            --jq '.[] | [.filename, (.previous_filename // empty)] | tojson' > "$RUNNER_TEMP/files.jsonl"
+          listed=$(jq -s length "$RUNNER_TEMP/files.jsonl")
+          if [ "$listed" -ne "$changed" ]; then
+            echo "::error::Listed $listed changed files, expected $changed"
+            exit 1
+          fi
+          # The list must belong to the head this run reports on.
+          if [ "$(gh api "repos/$REPO/pulls/$PR" --jq .head.sha)" != "$HEAD_SHA" ]; then
+            echo "::error::The head commit moved while the files were listed; the run for the new commit decides."
+            exit 1
+          fi
+          gated=$(jq -s --arg re "$GATED_PATHS" 'map(.[]) | any(test($re))' "$RUNNER_TEMP/files.jsonl")
+          echo "gated=$gated" >> "$GITHUB_OUTPUT"
+          echo "Gated paths changed: $gated"
+
+  # Waits for a sign-off in the merge-gate environment, which only its required
+  # reviewers can give and which stops the person who started this run from
+  # giving it. Its step runs only after the sign-off and checks every approval
+  # on the run against the rules at the top.
+  approval:
+    name: merge-gate-approval
+    needs: paths
+    if: needs.paths.outputs.gated == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    environment: merge-gate
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          ACTOR: ${{ github.actor }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$REPO/actions/runs/$RUN_ID/approvals" > "$RUNNER_TEMP/approvals.json"
+          if [ "$(jq '[.[] | select(.state == "approved")] | length' "$RUNNER_TEMP/approvals.json")" -eq 0 ]; then
+            echo "::error::No sign-off is recorded on this run"
+            exit 1
+          fi
+          refused=$(jq -r --arg sha "$HEAD_SHA" \
+            --arg author "$PR_AUTHOR" --arg actor "$ACTOR" --arg triggering "$TRIGGERING_ACTOR" '
+            ([$author, $actor, $triggering] | map(ascii_downcase)) as $own
+            | [.[] | select(.state == "approved")
+               | select(((.user.login | ascii_downcase) as $login | $own | any(. == $login))
+                        or ((.comment // "") | ascii_downcase | contains($sha) | not))
+               | .user.login]
+            | unique | join(",")' "$RUNNER_TEMP/approvals.json")
+          if [ -n "$refused" ]; then
+            echo "::error::Refused the sign-off from $refused: it must come from a reviewer who neither opened the pull request nor started this run, with a comment that names $HEAD_SHA. Push a commit or close and reopen the pull request for a new run."
+            exit 1
+          fi
+          echo "Signed off for $HEAD_SHA by $(jq -r '[.[] | select(.state == "approved") | .user.login] | unique | join(",")' "$RUNNER_TEMP/approvals.json")"
+
+  # Sets the merge-gate status to the result, and fails unless the files were
+  # classified and, for a gated change, the sign-off passed. A cancelled or
+  # failed job fails it. It does not run in a cancelled run, which leaves the
+  # status pending and blocks the merge: a run cancelled by a push leaves the
+  # status to the newer run, and after a run is cancelled by hand or by a
+  # re-run of an older run, re-run the latest run, or push or reopen.
+  result:
+    name: merge-gate-result
+    needs: [paths, approval]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      statuses: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          PATHS: ${{ needs.paths.result }}
+          GATED: ${{ needs.paths.outputs.gated }}
+          APPROVAL: ${{ needs.approval.result }}
+        run: |
+          set -euo pipefail
+          if [ "$PATHS" != success ]; then
+            state=failure description="The changed files could not be classified"
+            message="::error::The changed files could not be classified ($PATHS); see the merge-gate-paths job"
+          elif [ "$GATED" = false ]; then
+            state=success description="No gated path changed"
+            message="No gated path changed."
+          elif [ "$GATED" = true ] && [ "$APPROVAL" = success ]; then
+            state=success description="Signed off for this head commit"
+            message="Signed off for this head commit."
+          else
+            state=failure description="Needs a maintainer's sign-off for this head commit"
+            message="::error::This pull request changes a gated path and needs a maintainer's sign-off in the merge-gate environment for its head commit (sign-off: $APPROVAL)"
+          fi
+          gh api -X POST "repos/$REPO/statuses/$HEAD_SHA" -f context=merge-gate -f state="$state" \
+            -f description="$description" -f target_url="$RUN_URL" > /dev/null
+          echo "$message"
+          [ "$state" = success ]
