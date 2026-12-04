@@ -181,7 +181,10 @@ def test_file_manager_strips_tool_exchange_like_the_deployed_stack(
 
     assert restored == [
         {"role": "user", "content": [{"text": "hola"}]},
-        {"role": "assistant", "content": [{"text": "¿Cuál?"}]},
+        {
+            "role": "assistant",
+            "content": [{"text": "[WhatsApp attachment queued]\n¿Cuál?"}],
+        },
     ]
 
 
@@ -325,7 +328,9 @@ def test_tool_only_assistant_turn_is_kept_as_the_text_the_user_saw() -> None:
     )
     (kept,) = strip_replay_unsafe([turn, result])
     assert kept.message["role"] == "assistant"
-    assert kept.message["content"] == [{"text": body}]
+    assert kept.message["content"] == [
+        {"text": f"[WhatsApp attachment queued]\n{body}"}
+    ]
 
 
 def test_restored_real_history_keeps_both_sides_and_alternates() -> None:
@@ -578,5 +583,48 @@ def test_tool_only_turn_with_a_successful_result_is_kept_as_its_text() -> None:
     kept = strip_replay_unsafe(history)
     assert [m.message["content"] for m in kept] == [
         [{"text": "hola"}],
-        [{"text": "¿Cuál?"}],
+        [{"text": "[WhatsApp attachment queued]\n¿Cuál?"}],
     ]
+
+
+@pytest.mark.parametrize(
+    ("input_content", "reply", "marker"),
+    [
+        ({"message_type": "location"}, [], "[WhatsApp attachment queued]"),
+        (
+            {"message_type": "buttons", "body": "Choose an option"},
+            [],
+            "[WhatsApp attachment queued]\nChoose an option",
+        ),
+        (
+            {"message_type": "buttons", "body": "Choose an option"},
+            [{"text": "See above"}],
+            "[WhatsApp attachment queued]",
+        ),
+    ],
+)
+def test_restored_turn_records_successful_interactive_attachment(
+    input_content: dict, reply: list[dict], marker: str
+) -> None:
+    tool = {
+        "toolUse": {
+            "toolUseId": "interactive",
+            "name": "attach_interactive",
+            "input": input_content,
+        }
+    }
+    restored = strip_replay_unsafe(
+        [
+            _message([{"text": "Send an attachment"}], 0, role="user"),
+            _message([tool, *reply], 1),
+            _message(
+                [{"toolResult": {"toolUseId": "interactive", "status": "success"}}],
+                2,
+                role="user",
+            ),
+            _message([{"text": "Now do something else"}], 3, role="user"),
+        ]
+    )
+    assert [m.message["role"] for m in restored] == ["user", "assistant", "user"]
+    assert restored[1].message["content"] == [*reply, {"text": marker}]
+    assert restored[2].message["content"] == [{"text": "Now do something else"}]

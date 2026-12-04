@@ -12,7 +12,8 @@ A bot that answers through tools (``attach_interactive``, ``send_text``) has
 assistant turns made only of a reasoning block and a ``toolUse`` block. Dropping
 both would drop the turn, and the restored history would be the user talking to
 no one, so the model re-asks what it already asked. Such a turn is kept as the
-text the user actually saw, taken from the tool input.
+text the user actually saw, taken from the tool input. Successful interactive
+attachments also leave a queue marker that survives history restore.
 """
 
 from __future__ import annotations
@@ -79,39 +80,42 @@ def _delivered_tool_uses(messages: list[Any]) -> set[str]:
 
 
 def _replay_safe_content(content: list[Any], delivered: set[str]) -> list[Any]:
-    """Keep the safe blocks; if none remain, stand in the delivered tools' text."""
+    """Keep safe blocks, visible tool replies and queued attachment markers."""
     kept = [
         block
         for block in content
         if not (isinstance(block, dict) and not REPLAY_UNSAFE_BLOCKS.isdisjoint(block))
     ]
-    if kept:
-        return kept
-    texts = [
-        t
-        for t in (
-            _visible_text(b)
-            for b in content
-            if isinstance(b, dict)
-            and b.get("toolUse", {}).get("toolUseId", "") in delivered
-        )
-        if t
-    ]
-    return [{"text": "\n\n".join(texts)}] if texts else []
+    texts = []
+    for block in content:
+        tool = block.get("toolUse") if isinstance(block, dict) else None
+        if not isinstance(tool, dict) or tool.get("toolUseId", "") not in delivered:
+            continue
+        text = _visible_text(block) if not kept else ""
+        if tool.get("name") == "attach_interactive":
+            marker = "[WhatsApp attachment queued]"
+            text = f"{marker}\n{text}" if text else marker
+        if text:
+            texts.append(text)
+    if texts:
+        kept.append({"text": "\n\n".join(texts)})
+    return kept
 
 
 def strip_replay_unsafe(messages: list[Any]) -> list[Any]:
     """Return *messages* without ``REPLAY_UNSAFE_BLOCKS`` blocks.
 
     The stored messages are never mutated: an unchanged message is returned
-    as is, a changed one as a copy. A tool-only assistant turn becomes the
-    text its tool showed the user; a turn left with nothing (an internal
-    tool call, or a tool result) is dropped. The filter reads the effective
-    message (``to_message()`` prefers ``redact_message``), and a copy clears
-    ``redact_message`` so a redacted form cannot bring the dropped blocks back.
-    A tool-only turn stands in as text only when its tool result reports
-    success: the assistant message is persisted before the tool runs, so a
-    failed or unfinished one never reached the user.
+    as is, a changed one as a copy. A tool-only assistant turn keeps any
+    user-facing text from the input of a successful tool call. A successful
+    ``attach_interactive`` call also leaves a ``[WhatsApp attachment queued]``
+    note, which preserves a turn that queued only a location pin. A turn left
+    with nothing (an internal tool call or a tool result) is dropped.
+    The filter reads the effective message (``to_message()`` prefers
+    ``redact_message``), and a copy clears ``redact_message`` so a redacted
+    form cannot bring the dropped blocks back. The assistant message is
+    persisted before the tool runs, so a failed or unfinished call cannot
+    stand in for what the user saw.
     """
     delivered = _delivered_tool_uses(messages)
     kept_messages = []

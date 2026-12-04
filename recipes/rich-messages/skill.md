@@ -42,6 +42,8 @@ The body is wasted. The final text re-introduces an attachment the user already 
 
 ## When to use attach_interactive
 
+A `[WhatsApp attachment queued]` note in restored history records an attachment from an earlier turn. Send another attachment only when it serves the current request.
+
 - **2–3 choices, mutually exclusive** → `buttons`
 - **4–10 choices** → `list_menu`
 - **Clickable URL** → `link_button`
