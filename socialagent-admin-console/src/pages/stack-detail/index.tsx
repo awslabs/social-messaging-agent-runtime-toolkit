@@ -119,18 +119,13 @@ export default function StackDetailPage({ stackId: id, navigate: _navigate }: { 
       // Step 3: Cancel this stack's schedules
       setNuclearStep("Cancelling schedules...");
       try {
-        // GET /schedules is region-global — the backend paginates every
-        // EventBridge schedule in the account and only tags a best-effort
-        // `stack`. Filter to this stack, or resetting one stack cancels another
-        // stack's (or another team's) production reminders. Schedules with an
-        // empty `stack` could not be attributed and are not ours to delete.
-        const all = await api.listSchedules();
+        const all = await api.listSchedules(id);
         const schedules = all.filter((s) => s.stack === id);
         const skipped = all.length - schedules.length;
         if (schedules.length > 0) {
           report(await deleteEach(schedules, (s, i) => {
             setNuclearStep(`Cancelling schedule ${i + 1}/${schedules.length}...`);
-            return deleteSchedule(s.name);
+            return deleteSchedule(s.name, id);
           }), "schedules cancelled");
         } else {
           results.push("✅ No schedules to cancel");
@@ -522,7 +517,7 @@ function ConversationsTab({ stackId: id }: { stackId: string }) {
 }
 
 function SchedulesTab({ stackId: id }: { stackId: string }) {
-  const { data: schedules, loading, error, refresh } = useApi<Schedule[]>(() => withTimeout(api.listSchedules()), [id]);
+  const { data: schedules, loading, error, refresh } = useApi<Schedule[]>(() => withTimeout(api.listSchedules(id)), [id]);
   const [selectedItems, setSelectedItems] = useState<Schedule[]>([]);
   const [payloadSchedule, setPayloadSchedule] = useState<Schedule | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -536,7 +531,7 @@ function SchedulesTab({ stackId: id }: { stackId: string }) {
   const handleDelete = async () => {
     setConfirmDelete(false);
     setDeleting(true);
-    const outcome = await deleteEach(selectedItems, (sch) => deleteSchedule(sch.name));
+    const outcome = await deleteEach(selectedItems, (sch) => deleteSchedule(sch.name, id));
     setDeleting(false);
     setSelectedItems([]);
     setFlash([deleteFlash(outcome, "schedule(s)")]);

@@ -85,7 +85,7 @@ def _stub_the_other_reads(monkeypatch, stacks):
     monkeypatch.setattr(
         stacks,
         "_lambda_metrics",
-        lambda names: [{"name": "webhook", "userInvocations": 0, "status": "healthy"}],
+        lambda names, region: [{"name": "webhook", "userInvocations": 0, "status": "healthy"}],
     )
     monkeypatch.setattr(stacks, "s3", MagicMock())
     monkeypatch.setattr(stacks.boto3, "client", lambda *a, **k: MagicMock())

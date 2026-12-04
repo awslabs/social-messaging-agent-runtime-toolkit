@@ -119,6 +119,10 @@ function segment(value: string): string {
   return encodeURIComponent(value);
 }
 
+function scheduleScope(stackId?: string): string {
+  return stackId === undefined ? "" : `?${new URLSearchParams({ stack: stackId })}`;
+}
+
 export const api = {
   async listStacks(): Promise<StackStatus[]> {
     return get("/stacks");
@@ -344,12 +348,12 @@ export const api = {
     return put(`/stacks/${segment(stackId)}/trigger-event`, { payload });
   },
 
-  async listSchedules(): Promise<Schedule[]> {
-    return get("/schedules");
+  async listSchedules(stackId?: string): Promise<Schedule[]> {
+    return get(`/schedules${scheduleScope(stackId)}`);
   },
 
-  async deleteSchedule(name: string): Promise<{ deleted: string }> {
-    return del(`/schedules/${segment(name)}`);
+  async deleteSchedule(name: string, stackId?: string): Promise<{ deleted: string }> {
+    return del(`/schedules/${segment(name)}${scheduleScope(stackId)}`);
   },
 
   async getState(stackId: string): Promise<StateEntry[]> {

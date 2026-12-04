@@ -182,7 +182,7 @@ def test_messages_24h_leaves_out_the_consoles_own_probes(table, monkeypatch):
         {"name": "webhook", "invocations": 12, "userInvocations": 9, "status": "healthy"},
         {"name": "notification", "invocations": 7, "userInvocations": 4, "status": "healthy"},
     ]
-    monkeypatch.setattr(stacks, "_lambda_metrics", lambda names: lambdas)
+    monkeypatch.setattr(stacks, "_lambda_metrics", lambda names, region: lambdas)
     monkeypatch.setattr(stacks, "codebuild", MagicMock())
     monkeypatch.setattr(stacks, "s3", MagicMock())
     monkeypatch.setattr(stacks.boto3, "client", lambda *a, **k: MagicMock())

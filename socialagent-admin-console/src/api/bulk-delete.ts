@@ -88,9 +88,9 @@ export async function deleteStateKey(stackId: string, phone: string, key: string
  * one listed a moment ago can be gone; the backend answers 404 for that, and
  * it resolves to NOT_FOUND.
  */
-export async function deleteSchedule(name: string): Promise<typeof NOT_FOUND | undefined> {
+export async function deleteSchedule(name: string, stackId?: string): Promise<typeof NOT_FOUND | undefined> {
   try {
-    await api.deleteSchedule(name);
+    await api.deleteSchedule(name, stackId);
   } catch (e) {
     if (e instanceof ApiError && e.status === 404) return NOT_FOUND;
     throw e;

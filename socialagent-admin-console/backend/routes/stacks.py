@@ -497,7 +497,7 @@ def handle_get_metrics(params, _body):
     webhook = outputs.get("webhook_lambda", "")
     prefix = webhook.rsplit("-webhook", 1)[0] if webhook else params["id"]
     names = [f"{prefix}-{s}" for s in _lambda_suffixes(config)]
-    metrics = {"lambdas": _lambda_metrics(names)}
+    metrics = {"lambdas": _lambda_metrics(names, config.get("region") or REGION)}
 
     # Add token usage from CloudWatch (Strands EMF metrics)
     try:
@@ -668,7 +668,7 @@ def _probe_counter_key(function_name: str, at: datetime) -> str:
 
 
 @tracer.capture_method
-def _lambda_metrics(function_names: list[str]) -> list[dict]:
+def _lambda_metrics(function_names: list[str], region: str | None = None) -> list[dict]:
     """Get Lambda health via active probes + CloudWatch metrics (last 24h).
 
     Probes each function in parallel using ThreadPoolExecutor — for 4 stack
@@ -676,6 +676,10 @@ def _lambda_metrics(function_names: list[str]) -> list[dict]:
     boto3 clients are thread-safe per AWS docs.
     """
     from concurrent.futures import ThreadPoolExecutor
+
+    region = region or REGION
+    lam = lambda_client if region == REGION else boto3.client("lambda", region_name=region)
+    metrics = cw if region == REGION else boto3.client("cloudwatch", region_name=region)
 
     now = datetime.now(UTC)
     # The metric's EndTime is exclusive: its window holds the minutes from
@@ -694,7 +698,7 @@ def _lambda_metrics(function_names: list[str]) -> list[dict]:
 
         # Active health probe — invoke Lambda with health_check payload
         try:
-            probe_resp = lambda_client.invoke(
+            probe_resp = lam.invoke(
                 FunctionName=name, InvocationType="RequestResponse",
                 Payload=json.dumps({"operation": "health_check"}).encode(),
             )
@@ -718,7 +722,7 @@ def _lambda_metrics(function_names: list[str]) -> list[dict]:
 
         # CloudWatch metrics for error rate and invocation counts
         try:
-            resp = cw.get_metric_data(
+            resp = metrics.get_metric_data(
                 StartTime=start, EndTime=end,
                 MetricDataQueries=[
                     {"Id": "invocations", "MetricStat": {"Metric": {"Namespace": "AWS/Lambda", "MetricName": "Invocations", "Dimensions": [{"Name": "FunctionName", "Value": name}]}, "Period": 86400, "Stat": "Sum"}},
@@ -730,7 +734,7 @@ def _lambda_metrics(function_names: list[str]) -> list[dict]:
             errors = int(resp["MetricDataResults"][1]["Values"][0]) if resp["MetricDataResults"][1]["Values"] else 0
             recent_errors = int(resp["MetricDataResults"][2]["Values"][0]) if resp["MetricDataResults"][2]["Values"] else 0
             error_rate = f"{min(errors / invocations * 100, 100):.2f}%" if invocations > 0 else "0.00%"
-            fn_config = lambda_client.get_function(FunctionName=name)
+            fn_config = lam.get_function(FunctionName=name)
             last_modified = fn_config["Configuration"].get("LastModified", "")
         except Exception:
             logger.exception("handler_error")
@@ -803,7 +807,7 @@ def _stack_status(config: dict) -> dict:
         if suffix != "webhook":
             function_names.append(f"{prefix}-{suffix}")
 
-    lambdas = _lambda_metrics(function_names)
+    lambdas = _lambda_metrics(function_names, config.get("region") or REGION)
     # The webhook's invocations less the console's own health probes, which
     # every page load fires and which made a reload raise the count.
     webhook_invocations = sum(fn["userInvocations"] for fn in lambdas if fn["name"] == "webhook")

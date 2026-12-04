@@ -80,6 +80,28 @@ describe("api.getConversationsPage — response normalization", () => {
   });
 });
 
+describe("stack-scoped schedules", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("encodes the stack ID as a query parameter for list and delete", async () => {
+    mockFetchOnce([]);
+    const { api } = await vi.importActual<typeof import("@/api/client")>("@/api/client");
+    const stackId = "bot & dev/eu";
+    await api.listSchedules(stackId);
+    await api.deleteSchedule("reminder-1", stackId);
+
+    const calls = vi.mocked(fetch).mock.calls;
+    const list = new URL(String(calls[0][0]), "https://console.example");
+    const deletion = new URL(String(calls[1][0]), "https://console.example");
+    expect(list.pathname).toMatch(/\/schedules$/);
+    expect(deletion.pathname).toMatch(/\/schedules\/reminder-1$/);
+    expect([...list.searchParams.entries()]).toEqual([["stack", stackId]]);
+    expect([...deletion.searchParams.entries()]).toEqual([["stack", stackId]]);
+  });
+});
+
 describe("api error messages", () => {
   beforeEach(() => {
     vi.resetModules();

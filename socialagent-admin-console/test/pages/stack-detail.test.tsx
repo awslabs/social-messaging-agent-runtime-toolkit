@@ -140,9 +140,8 @@ describe("Stack Detail", () => {
     });
 
     it("cancels only the target stack's schedules, never another stack's", async () => {
-      // GET /schedules is region-global: the backend paginates every EventBridge
-      // schedule in the account and only tags a best-effort `stack`. Resetting
-      // one stack must not touch another's — least of all a prod stack's.
+      // Even if a mismatched row is returned, resetting one stack must
+      // pass its registry ID to the API and leave other stacks alone.
       vi.mocked(api.listSchedules).mockResolvedValue([
         makeSchedule("socialagent-test-dev-reminder-555", "test-dev"),
         makeSchedule("socialagent-other-prod-reminder-999", "other-prod"),
@@ -156,9 +155,10 @@ describe("Stack Detail", () => {
       await runNuclearReset("test-dev");
 
       await waitFor(() => {
-        expect(api.deleteSchedule).toHaveBeenCalledWith("socialagent-test-dev-reminder-555");
+        expect(api.listSchedules).toHaveBeenCalledWith("test-dev");
+        expect(api.deleteSchedule).toHaveBeenCalledWith("socialagent-test-dev-reminder-555", "test-dev");
       });
-      expect(api.deleteSchedule).not.toHaveBeenCalledWith("socialagent-other-prod-reminder-999");
+      expect(api.deleteSchedule).not.toHaveBeenCalledWith("socialagent-other-prod-reminder-999", "test-dev");
       expect(api.deleteSchedule).toHaveBeenCalledTimes(1);
     });
 

@@ -7,10 +7,11 @@ from __future__ import annotations
 import json
 import re
 
+import boto3
 from aws_lambda_powertools import Logger
 
 from shared.auth import require_group
-from shared.aws import lambda_client, settings_table
+from shared.aws import REGION, lambda_client, settings_table
 from shared.http import error_response as _error, json_response as _json, request_id
 from shared.registry import get_registry as _get_registry, template_prefix_for, template_base_prefix_for
 from shared.resolver import app, current_body, from_legacy
@@ -93,7 +94,9 @@ def handle_send_message(params, body):
                 "operation": "send_text",
                 "data": {"phone": phone, "text": text, "memory_text": text},
             }
-        resp = lambda_client.invoke(FunctionName=notification_arn, InvocationType="RequestResponse", Payload=json.dumps(payload))
+        region = config.get("region") or REGION
+        lam = lambda_client if region == REGION else boto3.client("lambda", region_name=region)
+        resp = lam.invoke(FunctionName=notification_arn, InvocationType="RequestResponse", Payload=json.dumps(payload))
         resp_payload = json.loads(resp["Payload"].read())
         # A handler that raised is reported in FunctionError, not as a transport
         # error, so the invoke itself "succeeds". Check it so anything Meta rejects

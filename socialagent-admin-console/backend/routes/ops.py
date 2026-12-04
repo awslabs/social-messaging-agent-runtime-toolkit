@@ -72,12 +72,16 @@ def _restart_agent_runtime(agentcore_cp, runtime_id: str, description: str) -> N
     )
 
 
+def _lambda_for_region(region: str):
+    return lambda_client if region == REGION else boto3.client("lambda", region_name=region)
+
+
 def handle_nuclear_reset(params, _body):
     """Nuclear option: clear all memory events and restart runtime."""
     config = _get_registry(params["id"])
     if not config:
         return _json(404, {"error": "Stack not found"})
-    region = config.get("region", REGION)
+    region = config.get("region") or REGION
     results = {
         "conversations_deleted": 0,
         "runtime_restarted": False,
@@ -95,13 +99,14 @@ def handle_nuclear_reset(params, _body):
     # 2. Restart all Lambdas
     webhook = config.get("outputs", {}).get("webhook_lambda", "")
     prefix = webhook.rsplit("-webhook", 1)[0] if webhook else params["id"]
+    lam = _lambda_for_region(region)
     for suffix in _lambda_suffixes(config):
         fn_name = f"{prefix}-{suffix}"
         try:
-            fn = lambda_client.get_function_configuration(FunctionName=fn_name)
+            fn = lam.get_function_configuration(FunctionName=fn_name)
             env = fn.get("Environment", {}).get("Variables", {})
             env["RESTART_TIMESTAMP"] = str(datetime.now(UTC))
-            lambda_client.update_function_configuration(
+            lam.update_function_configuration(
                 FunctionName=fn_name, Environment={"Variables": env}
             )
             results["lambdas_restarted"].append(suffix)
@@ -135,10 +140,11 @@ def handle_restart_lambda(params, _body):
     prefix = webhook.rsplit("-webhook", 1)[0] if webhook else params["id"]
     fn_name = f"{prefix}-{lambda_suffix}"
     try:
-        fn = lambda_client.get_function_configuration(FunctionName=fn_name)
+        lam = _lambda_for_region(config.get("region") or REGION)
+        fn = lam.get_function_configuration(FunctionName=fn_name)
         env = fn.get("Environment", {}).get("Variables", {})
         env["RESTART_TIMESTAMP"] = str(datetime.now(UTC))
-        lambda_client.update_function_configuration(
+        lam.update_function_configuration(
             FunctionName=fn_name, Environment={"Variables": env}
         )
         return _json(200, {"restarted": fn_name, "timestamp": str(datetime.now(UTC))})
