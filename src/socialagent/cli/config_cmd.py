@@ -88,6 +88,13 @@ def _cmd_init(args: argparse.Namespace) -> None:
     except CliError:
         has_terraform = False
     project_name = project_dir.name
+    if not _schema._PROJECT_RE.fullmatch(project_name):
+        # Every later command would refuse the file, so do not write it.
+        raise CliError(
+            f"the directory name {project_name!r} is not a valid project name: "
+            "use 3-27 lowercase letters, digits and hyphens, starting with a "
+            "letter. Rename the directory and run it again."
+        )
     templates = _templates_of_other_environments(project_dir, args.env)
     templates_line = (
         f"  templates: {json.dumps(templates)}  # synced to Meta on deploy\n"

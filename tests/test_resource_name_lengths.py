@@ -7,8 +7,9 @@ The names are built from ``environment`` and ``project_name``, so the longest
 of each that ``infra-terraform/variables.tf`` accepts makes the longest name.
 ``variables.tf`` checks neither against the services' limits (#246). With
 per-stack buckets ``plan`` already refused a longer ``test`` or ``prod`` name,
-so nothing was created; with ``shared_runtime_bucket`` set the name got as far
-as ``apply`` and failed part way through creating the stack.
+so nothing was created; with ``shared_runtime_bucket`` set, a longer name could
+pass ``plan`` and fail part way through ``apply`` (at 32 characters with
+``test`` or ``prod``, on the template-sync bucket).
 
 The check reads the ``.tf`` sources, with no Terraform binary: each name
 attribute of a resource, written as one quoted string that interpolates the
@@ -87,7 +88,7 @@ _TOP = re.compile(r"^[a-z_]+\b")
 _ATTR = re.compile(r'^\s*([a-z_]+)\s*=\s*"(.*)"\s*$')
 # A quoted value may hold quotes inside an interpolation, as replace() does.
 _PREFIX_DEF = re.compile(
-    r'\b(prefix(?:_s3|_underscore)?)\s*=\s*("(?:\$\{[^}]*\}|[^"$])*"|lower\(local\.prefix\))'
+    r'(prefix(?:_s3|_underscore)?)\s*=\s*("(?:\$\{[^}]*\}|[^"$])*"|lower\(local\.prefix\))'
 )
 _STACK_INPUTS = (
     "${local.prefix",
@@ -154,8 +155,17 @@ def _prefixes(directory: Path, env: str, project: str) -> dict[str, str]:
     found: dict[str, str] = {}
     for tf in sorted(directory.glob("*.tf")):
         for body in _locals_blocks(tf.read_text()):
-            for name, value in _PREFIX_DEF.findall(body):
-                found[name] = value
+            # A block's own keys only: two spaces in, as terraform fmt (which
+            # CI enforces) writes them, or the one key of a one-line block. A
+            # key of a nested map is further in, and a trailing comment comes
+            # after the first match on its line.
+            lines = [body.strip()] if "\n" not in body else body.splitlines()
+            for line in lines:
+                if "\n" in body and not re.match(r"^  [a-z_]", line):
+                    continue
+                match = _PREFIX_DEF.match(line.strip())
+                if match:
+                    found[match.group(1)] = match.group(2)
     resolved: dict[str, str] = {}
     for name in ("prefix", "prefix_underscore", "prefix_s3"):
         value = found.get(name)
@@ -269,12 +279,25 @@ def test_conversation_logs_bucket_is_the_tightest():
     assert len(bucket) == 63
 
 
-@pytest.mark.parametrize("module", ["iam", "lambdas", "memory", "runtime", "templates"])
-def test_module_prefix_is_resolved(module):
+def _directories_with_names() -> list[Path]:
     env, project = _longest_inputs()
-    assert _prefixes(TF_ROOT / "modules" / module, env, project)["prefix"].startswith(
-        env
+    return sorted(
+        {(REPO_ROOT / loc.split(":")[0]).parent for loc, *_ in _names(env, project)}
     )
+
+
+@pytest.mark.parametrize(
+    "directory",
+    _directories_with_names(),
+    ids=lambda d: str(d.relative_to(TF_ROOT)) or "root",
+)
+def test_each_prefix_is_the_whole_stack_prefix(directory):
+    # A prefix read short (a nested key, a comment) would measure every name
+    # in the module short, and the length check would pass on it.
+    env, project = _longest_inputs()
+    expected = {f"{env}-{project}", f"{env}_{project.replace('-', '_')}"}
+    prefixes = _prefixes(directory, env, project)
+    assert all(value in expected for value in prefixes.values()), prefixes
 
 
 def test_cli_rules_match_terraform():

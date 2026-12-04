@@ -477,3 +477,20 @@ def test_populate_outputs_keeps_the_recipient_grant_key():
 
     config = populate_outputs({}, "infra-terraform", "mybot-dev", runner=runner)
     assert config["outputs"]["recipient_grant_key_arn"] == key
+
+
+@pytest.mark.parametrize("length", [27, 28])
+def test_config_init_refuses_a_directory_name_no_command_accepts(
+    tmp_path, monkeypatch, length
+):
+    """The file would name a project every later command refuses (#246)."""
+    proj = tmp_path / ("b" * length)
+    proj.mkdir()
+    monkeypatch.chdir(proj)
+    if length <= 27:
+        cmd_config(_args("init"), _parser())
+        assert load(find_config(proj, "dev"))["project"] == "b" * length
+        return
+    with pytest.raises(CliError, match="not a valid project name"):
+        cmd_config(_args("init"), _parser())
+    assert not find_config(proj, "dev").exists()

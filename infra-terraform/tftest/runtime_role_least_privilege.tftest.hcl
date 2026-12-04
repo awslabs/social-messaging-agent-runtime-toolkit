@@ -321,8 +321,9 @@ run "runtime_creates_no_schedules" {
 
 # IAM caps a role's inline policies at 10,240 characters together, whitespace
 # aside (jsonencode writes none), and every ARN repeats the project name. 35
-# characters is the longest name variables.tf accepts, prod is the longest
-# environment, and a 69-character shared inbound topic ARN adds to a Deny. Its
+# characters is more than the 27 variables.tf accepts, so the bound holds with
+# room, prod is the longest environment, and a 69-character shared inbound
+# topic ARN adds to a Deny. Its
 # topic name stays under 35 characters: 35 after the account id read as a
 # Telegram bot token to the secret scanner. The bound is below the limit by
 # the room a project's Allows in agentcore_custom need; the stack's own Denies
