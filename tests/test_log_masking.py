@@ -1387,16 +1387,92 @@ def test_the_cut_still_masks_a_number_beside_punctuation(mask, text, expected):
     assert mask(text) == expected
 
 
+UUID = "9d345678-bf2a-4172-bab1-9aaf4c12ce41"
+
+
 @pytest.mark.parametrize(
     "mask", [mask_phone, runtime_mask_phone], ids=["lambda", "runtime"]
 )
 @pytest.mark.parametrize(
     "text",
-    [f"user{DIGITS}", f"{DIGITS}x", f"{PHONE}abc"],
-    ids=["letter-before", "letter-after", "e164-letter-after"],
+    [
+        f"user{DIGITS}",
+        f"{DIGITS}x123",
+        f"{PHONE}abc",
+        f"contactPhone{DIGITS}",
+        f"{DIGITS}ms",
+        repr(f"call me\n{DIGITS}"),
+        repr(f"call me\xa0{DIGITS}"),
+        f"%2B{DIGITS}",
+        f"%2B{DIGITS}5555",
+        f"{DIGITS}is invalid",
+    ],
+    ids=[
+        "letter-before",
+        "extension",
+        "e164-letter-after",
+        "camel-case-key",
+        "unit-suffix",
+        "repr-newline",
+        "repr-nbsp",
+        "url-encoded-plus",
+        "url-encoded-plus-14-digits",
+        "no-space-after",
+    ],
 )
-def test_a_number_against_a_letter_is_left_whole(mask, text):
-    """The price of leaving hex ids whole, recorded under M6 in
-    docs/threat-model.md: a number written directly against a letter is not
-    cut. A change here changes that trade-off, so change the docs with it."""
-    assert mask(text) == text
+def test_a_number_against_a_letter_or_an_escape_is_cut(mask, text):
+    """The cut fails closed (M6 in docs/threat-model.md): ``repr``, JSON and URL
+    encoding put a letter right before a number, and an extension or a unit
+    right after it, so a run of digits that touches a letter is cut like any
+    other; only the ids ``_KEPT_ID`` names stay whole."""
+    masked = mask(text)
+    assert DIGITS not in masked, masked
+    assert "...0100" in masked or "...5555" in masked, masked
+
+
+@pytest.mark.parametrize(
+    "mask", [mask_phone, runtime_mask_phone], ids=["lambda", "runtime"]
+)
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        (
+            f"send message_id={UUID} failed for {DIGITS}",
+            f"send message_id={UUID} failed for ...0100",
+        ),
+        (f"to {DIGITS} message_id={UUID}", f"to ...0100 message_id={UUID}"),
+        (f"request_id_{UUID}", f"request_id_{UUID}"),
+        (
+            f"etag a1b2c3d4e5f67890123456 for {DIGITS}",
+            "etag a1b2c3d4e5f67890123456 for ...0100",
+        ),
+    ],
+    ids=["id-then-number", "number-then-id", "id-after-underscore", "hex-token"],
+)
+def test_an_id_is_kept_and_a_number_beside_it_is_cut(mask, text, expected):
+    """Each run is checked against the ids it lies in, not the value as a
+    whole, so one id in a line does not keep a number elsewhere in it."""
+    assert mask(text) == expected
+
+
+@_INSTALLERS
+@pytest.mark.parametrize(
+    ("msg", "args"),
+    [
+        ("Bad body %r", (f"call me\n{DIGITS}",)),
+        ("Redirect to %s", (f"https://x.test/?to=%2B{DIGITS}",)),
+        ("%sis invalid", (DIGITS,)),
+    ],
+    ids=["repr-newline", "url-encoded-plus", "glued-word"],
+)
+def test_the_record_factory_cuts_a_number_glued_to_a_letter(
+    plain_factory, install, msg, args
+):
+    """The shapes a review found logged whole under the letter rule, through
+    the factory every log line takes."""
+    install()
+    record = logging.getLogRecordFactory()(
+        "x", logging.WARNING, __file__, 1, msg, args, None
+    )
+    assert DIGITS not in record.getMessage()
+    assert "...0100" in record.getMessage()

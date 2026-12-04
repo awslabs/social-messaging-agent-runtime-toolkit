@@ -49,14 +49,17 @@ def session_id_for_phone(phone: str) -> str:
 
 # A value that is nothing but a phone number, in any common format.
 _PHONE_SHAPED = re.compile(r"\+?[\d\s().-]*")
-# A run of 5+ digits: a phone number inside an id built from one. One that
-# touches a letter is part of a token, such as a hex id, not a number.
-_DIGIT_RUN = re.compile(r"(?<![0-9A-Za-z])\d{5,}(?![0-9A-Za-z])")
-# Ids whose digit groups can stand alone between hyphens: a UUID and an X-Ray
-# trace id. A run inside one is left as it is, so the id still matches.
+# A run of 5+ digits: a phone number inside an id built from one.
+_DIGIT_RUN = re.compile(r"\d{5,}")
+# Ids a run is left whole inside, so they still match: a UUID, an X-Ray trace id,
+# and a hex token of 20 or more characters with a letter (an S3 ETag, a
+# uuid4().hex). Anything else is cut, so a number glued to a letter, or written
+# after an escape such as \n or %2B, is cut too. Twenty, not 16: %2B and 14
+# digits make a 16-character hex token.
 _KEPT_ID = re.compile(
-    r"\b[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\b"
-    r"|\b1-[0-9a-fA-F]{8}-[0-9a-fA-F]{24}\b"
+    r"(?<![0-9A-Za-z])[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}(?![0-9A-Za-z])"
+    r"|(?<![0-9A-Za-z])1-[0-9a-fA-F]{8}-[0-9a-fA-F]{24}(?![0-9A-Za-z])"
+    r"|\b(?=[0-9a-fA-F]*[a-fA-F])[0-9a-fA-F]{20,}\b"
 )
 
 
@@ -72,8 +75,8 @@ def mask_phone(value: str | None) -> str:
     A value that is only a phone number, however it is formatted, keeps its
     ``+`` and its last four digits. In anything else (a session or actor id, a
     schedule name) each run of five or more digits is cut to its last four,
-    unless it touches a letter (part of a token such as a hex id) or lies
-    inside a UUID or an X-Ray trace id, so those ids still match.
+    unless it lies inside a UUID, an X-Ray trace id or a hex token of 20 or
+    more characters with a letter, so those ids still match.
     Never raises, so it is safe inside a logging call.
 
     The Lambda Control Layer (``socialagent.utils.phone``) and the Agent Runtime
@@ -143,7 +146,8 @@ def install_log_masking() -> None:
     included, into a masked ``exc_text``, and ``exc_info`` cleared, so a
     formatter that reads the exception itself finds none; ``stack_info`` is
     masked too. This also cuts every other run of five or more digits in a log
-    line, such as an account id, to its last four.
+    line, such as an account id, to its last four, except inside the ids
+    ``mask_phone`` keeps whole.
 
     Calling it again, from either layer's copy, does nothing.
     """
