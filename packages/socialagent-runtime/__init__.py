@@ -16,7 +16,7 @@ from typing import TypedDict
 from bedrock_agentcore.memory import MemoryClient
 
 from ._devfiles import dev_dir, private_dir
-from ._history import list_replay_safe
+from ._history import list_replay_safe, mixed_event_converter
 from .phone import (
     actor_id_for_phone,
     install_log_masking,
@@ -539,6 +539,7 @@ def create_session_manager(payload: dict):
         AgentCoreMemoryConfig,
     )  # noqa: PLC0415
     from bedrock_agentcore.memory.integrations.strands.session_manager import (
+        AgentCoreMemoryConverter,
         AgentCoreMemorySessionManager,
     )  # noqa: PLC0415
 
@@ -627,6 +628,7 @@ def create_session_manager(payload: dict):
 
     return ReplaySafeAgentCoreMemorySessionManager(
         agentcore_memory_config=config,
+        converter=mixed_event_converter(AgentCoreMemoryConverter),
         region_name=socialagent.get("region", "us-east-1"),
     )
 

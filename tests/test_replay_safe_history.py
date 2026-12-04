@@ -5,7 +5,9 @@
 
 from __future__ import annotations
 
+import json
 import tempfile
+from importlib import metadata, util
 
 import pytest
 from strands.session.file_session_manager import FileSessionManager
@@ -13,6 +15,7 @@ from strands.types.exceptions import SessionException
 from strands.types.session import SessionMessage
 
 import socialagent_runtime
+from socialagent.memory.writer import _session_message_payload
 from socialagent_runtime._history import strip_replay_unsafe
 
 
@@ -217,8 +220,8 @@ def test_agentcore_manager_filters_before_pagination(
             calls.append((limit, offset))
             return stored
 
-    monkeypatch.setattr(
-        session_manager_mod,
+    monkeypatch.setitem(
+        vars(session_manager_mod),
         "AgentCoreMemorySessionManager",
         FakeAgentCoreMemorySessionManager,
     )
@@ -240,6 +243,86 @@ def test_agentcore_manager_filters_before_pagination(
 
     assert [message.message_id for message in page] == [2]
     assert calls == [(None, 0)]
+
+
+def test_agentcore_manager_recovers_mixed_conversation_events(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The suite stubs the SDK's AWS client. Load its local, IO-free converter
+    # to exercise the actual SessionMessage decoding at the restore boundary.
+    converter_file = metadata.distribution("bedrock-agentcore").locate_file(
+        "bedrock_agentcore/memory/integrations/strands/bedrock_converter.py"
+    )
+    spec = util.spec_from_file_location("agentcore_test_converter", converter_file)
+    assert spec is not None and spec.loader is not None
+    module = util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    base_converter = module.AgentCoreMemoryConverter
+
+    def conversation(text: str, role: str) -> dict:
+        return {"conversational": {"role": role, "content": {"text": text}}}
+
+    def event(event_id: str, *payload: dict) -> dict:
+        return {"eventId": event_id, "payload": list(payload)}
+
+    original = _message([{"text": "earlier question"}], message_id=7, role="user")
+    events = [
+        event(
+            "assistant-with-reminders",
+            {"conversational": {"role": "ASSISTANT"}},
+            *_session_message_payload("template reminder"),
+            *_session_message_payload("scheduled follow-up"),
+        ),
+        {"payload": None},
+        event("plain-user", conversation("42", "USER")),
+        event("plain-assistant", conversation("previous blueprint reply", "ASSISTANT")),
+        event("native", conversation(json.dumps(original.to_dict()), "USER")),
+    ]
+
+    class FakeAgentCoreMemorySessionManager:
+        def __init__(self, *, converter=base_converter, **kwargs):
+            self.converter = converter
+
+        def list_messages(self, session_id, agent_id, limit=None, offset=0, **kwargs):
+            return self.converter.events_to_messages(events)
+
+    from bedrock_agentcore.memory.integrations.strands import session_manager
+
+    monkeypatch.setitem(
+        vars(session_manager),
+        "AgentCoreMemorySessionManager",
+        FakeAgentCoreMemorySessionManager,
+    )
+    monkeypatch.setitem(
+        vars(session_manager), "AgentCoreMemoryConverter", base_converter
+    )
+    monkeypatch.setattr(
+        socialagent_runtime, "_install_session_read_guard", lambda: None
+    )
+    manager = socialagent_runtime.create_session_manager(
+        {
+            "socialagent": {
+                "version": 1,
+                "memory_id": "mem-1",
+                "session_id": "session-1",
+                "actor_id": "actor-1",
+            }
+        }
+    )
+
+    restored = manager.list_messages("session-1", "agent-1")
+    assert [message.to_message() for message in restored] == [
+        {"role": "user", "content": [{"text": "earlier question"}]},
+        {"role": "assistant", "content": [{"text": "previous blueprint reply"}]},
+        {"role": "user", "content": [{"text": "42"}]},
+        {
+            "role": "assistant",
+            "content": [{"text": "template reminder"}, {"text": "scheduled follow-up"}],
+        },
+    ]
+    assert restored[0].message_id == original.message_id
+    assert restored[1].message_id == "plain-assistant"
+    assert restored[2].message_id == "plain-user"
 
 
 def test_image_and_document_blocks_are_stripped_but_their_text_stays():
@@ -278,7 +361,6 @@ def test_image_and_document_blocks_are_stripped_but_their_text_stays():
 
 
 def _real_history() -> list[SessionMessage]:
-    import json
     from pathlib import Path
 
     raw = json.loads(

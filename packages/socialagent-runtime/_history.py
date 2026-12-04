@@ -19,6 +19,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import replace
+from datetime import datetime
 from typing import Any
 
 # Converse block types that must not be replayed. A content block is a dict
@@ -155,6 +156,72 @@ def _merge_same_role_runs(messages: list[Any]) -> list[Any]:
         else:
             merged.append(session_message)
     return merged
+
+
+def mixed_event_converter(base_converter):
+    """Adapt the Strands converter to legacy plain-text conversation events."""
+    from strands.types.session import SessionMessage  # noqa: PLC0415
+
+    # These are shape errors from the converter, independent of transport
+    # failures. Transport calls still belong to the SDK session manager.
+    invalid_payload = (AttributeError, KeyError, TypeError, ValueError)
+
+    def plain_message(event: dict, item: dict) -> SessionMessage | None:
+        conversational = item.get("conversational")
+        if not isinstance(conversational, dict):
+            return None
+        role = conversational.get("role")
+        if role not in ("USER", "ASSISTANT", "user", "assistant"):
+            return None
+        content = conversational.get("content")
+        text = content.get("text") if isinstance(content, dict) else None
+        event_id = event.get("eventId")
+        if not isinstance(text, str) or not text.strip() or not event_id:
+            return None
+        restored = SessionMessage.from_message(
+            {"role": role.lower(), "content": [{"text": text}]}, event_id
+        )
+        timestamp = event.get("eventTimestamp")
+        if isinstance(timestamp, datetime):
+            restored.created_at = restored.updated_at = timestamp.isoformat()
+        return restored
+
+    class MixedEventConverter:
+        message_to_payload = staticmethod(base_converter.message_to_payload)
+        exceeds_conversational_limit = staticmethod(
+            base_converter.exceeds_conversational_limit
+        )
+
+        @staticmethod
+        def events_to_messages(events: list[dict]) -> list[SessionMessage]:
+            try:
+                return base_converter.events_to_messages(events)
+            except invalid_payload:
+                # The SDK reverses the service's newest-first order. Retry
+                # each payload in that same order so a bad entry cannot hide
+                # valid siblings, even within a single event.
+                restored = []
+                for event in reversed(events):
+                    if not isinstance(event, dict) or not isinstance(
+                        event.get("payload"), list
+                    ):
+                        continue
+                    for item in event["payload"]:
+                        if not isinstance(item, dict):
+                            continue
+                        try:
+                            restored.extend(
+                                base_converter.events_to_messages(
+                                    [{**event, "payload": [item]}]
+                                )
+                            )
+                        except invalid_payload:
+                            message = plain_message(event, item)
+                            if message is not None:
+                                restored.append(message)
+                return restored
+
+    return MixedEventConverter
 
 
 def list_replay_safe(
