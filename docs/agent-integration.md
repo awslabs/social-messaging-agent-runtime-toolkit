@@ -70,10 +70,13 @@ Every invocation receives:
     "actor_id": "5215500000000",
     "message_id": "wamid.HBgN...",
     "message_type": "text",
+    "message_timestamp": 1795604134,
     "region": "us-east-1"
   }
 }
 ```
+
+The webhook supplies `socialagent.message_timestamp` as Unix epoch seconds when the provider's send time is available. A buffered turn carries its last message's send time. Older payloads can omit this field.
 
 ## Strands
 

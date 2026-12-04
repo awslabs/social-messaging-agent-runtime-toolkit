@@ -19,6 +19,7 @@ All AWS calls are mocked — fully offline.
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -45,7 +46,13 @@ def _config(**kwargs) -> SocialAgentConfig:
 
 
 def _text_msg(text: str = "hola", sender: str = "+525555550100") -> MagicMock:
-    return MagicMock(id="wamid.1", sender=sender, type=MessageType.TEXT, text=text)
+    return MagicMock(
+        id="wamid.1",
+        sender=sender,
+        type=MessageType.TEXT,
+        text=text,
+        timestamp=datetime(2026, 11, 17, tzinfo=UTC),
+    )
 
 
 def _provider(parsed: object = "DEFAULT") -> MagicMock:
@@ -93,6 +100,10 @@ def test_text_inbound_buffers_and_enqueues_without_invoking() -> None:
 
     assert result == {"statusCode": 200, "body": "buffered"}
     fake.ingest_text.assert_awaited_once()
+    assert (
+        fake.ingest_text.await_args.kwargs["sent_at"]
+        == datetime(2026, 11, 17, tzinfo=UTC).timestamp()
+    )
     send_flush.assert_awaited_once_with(cfg, "+525555550100", 3)
     invoke.assert_not_called()  # runtime NOT invoked on the buffering path
 
@@ -214,7 +225,8 @@ def _sqs_event(phone: str = "+525555550100", seq: int = 2) -> dict:
     }
 
 
-def test_sqs_flush_invokes_and_clears() -> None:
+@pytest.mark.parametrize("sent_at", [1_800_000_000.0, None])
+def test_sqs_flush_invokes_and_clears(sent_at: float | None) -> None:
     cfg = _config(message_buffering_enabled=True, _state_table_name="t")
     provider = _provider()
     decision = FlushDecision(
@@ -222,7 +234,14 @@ def test_sqs_flush_invokes_and_clears() -> None:
         "window_elapsed",
         [
             {"type": "text", "text": "hola", "message_id": "wamid.1"},
-            {"type": "text", "text": "quiero info", "message_id": "wamid.2"},
+            {
+                "type": "text",
+                "text": "quiero info",
+                "message_id": "wamid.2",
+                "metadata": {"message_timestamp": sent_at}
+                if sent_at is not None
+                else {},
+            },
         ],
     )
     fake = _fake_buffer(enabled=True, flush=decision)
@@ -243,6 +262,7 @@ def test_sqs_flush_invokes_and_clears() -> None:
     # combined prompt is the newline-joined buffered texts
     sent_payload = invoke.call_args.args[2]
     assert sent_payload["prompt"] == "hola\nquiero info"
+    assert sent_payload["socialagent"].get("message_timestamp") == sent_at
     provider.send_text.assert_awaited_with("+525555550100", "respuesta")
     # The snapshot it consumed, not the whole partition — a message that arrived
     # during the invoke must survive for the next flush.

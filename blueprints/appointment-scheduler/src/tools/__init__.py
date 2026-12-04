@@ -421,6 +421,18 @@ def _reminder_closed(
     return asked_at <= reminder_at + REMINDER_GRACE_SECONDS and now >= reminder_at
 
 
+def _sent_before_question(pending, sent_at) -> bool:
+    """Recognize a typed reply sent before the current card could be answered."""
+    if not isinstance(pending, dict) or isinstance(sent_at, bool):
+        return False
+    if not isinstance(sent_at, (int, float)):
+        return False
+    try:
+        return sent_at <= float(pending["asked_at"])
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
 def _pending_applies(
     pending, booking: dict, message_id: str, tapped: bool = False, reminder_sent=None
 ) -> bool:
@@ -600,6 +612,18 @@ async def execute_action(
         ):
             turn_started_at = time.time()
         recorded = await state.get(phone, "cancel_pending")
+        if (
+            not tapped
+            and _sent_before_question(
+                recorded, tool_context.invocation_state.get("message_timestamp")
+            )
+            and recorded.get("booking") == _booking_key(booking)
+        ):
+            return {
+                "status": "declined",
+                "message": "This message was sent before the current confirmation. "
+                "Keep the visit and leave the existing confirmation open.",
+            }
         # When the reminder handler delivered, and for which booking (None if the
         # state table is off and the handler could not write it).
         reminder_sent = await state.get(phone, "reminder_sent")

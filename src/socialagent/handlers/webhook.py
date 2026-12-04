@@ -171,6 +171,12 @@ async def _resolve_prompt(
     return prompt
 
 
+def _message_timestamp(message: InboundMessage) -> float | None:
+    """Return the provider's send time as epoch seconds when available."""
+    timestamp = message.timestamp
+    return timestamp.timestamp() if isinstance(timestamp, datetime) else None
+
+
 def _build_socialagent_payload(
     message: InboundMessage,
     config: SocialAgentConfig,
@@ -199,6 +205,9 @@ def _build_socialagent_payload(
             "region": config.region,
         },
     }
+    sent_at = _message_timestamp(message)
+    if sent_at is not None:
+        payload["socialagent"]["message_timestamp"] = sent_at
     if attachments:
         payload["attachments"] = attachments
     return payload
@@ -580,6 +589,18 @@ async def _handle_flush(
         message = _synth_flush_message(phone, decision.messages, prompt)
         try:
             payload = _build_socialagent_payload(message, config, prompt)
+            # The synthetic message's timestamp is when the flush runs.
+            # Only a send time captured from the provider can reach the agent.
+            last_metadata = (
+                (decision.messages[-1].get("metadata") or {})
+                if decision.messages
+                else {}
+            )
+            sent_at = last_metadata.get("message_timestamp")
+            if sent_at is None:
+                payload["socialagent"].pop("message_timestamp", None)
+            else:
+                payload["socialagent"]["message_timestamp"] = sent_at
             if before_invoke:
                 payload = await before_invoke(message, payload)
         except Exception:
@@ -739,7 +760,11 @@ def make_webhook_handler(
             # a text stored before the enqueue failed goes out with the next one.
             try:
                 ingest = await buffer.ingest_text(
-                    message.sender, message.id, message.text, time.time()
+                    message.sender,
+                    message.id,
+                    message.text,
+                    time.time(),
+                    sent_at=_message_timestamp(message),
                 )
                 await send_flush(config, message.sender, ingest.seq)
             except Exception as exc:

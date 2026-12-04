@@ -250,6 +250,8 @@ async def invoke(payload: dict, context: object = None) -> dict:
         "turn_started_at": turn_started_at,
         "language": (booking or {}).get("language", "en"),
     }
+    if "message_timestamp" in meta:
+        invocation_state["message_timestamp"] = meta["message_timestamp"]
     try:
         with socialagent_notify_context() as outbound:
             result = agent(payload["prompt"], invocation_state=invocation_state)
