@@ -221,7 +221,7 @@ This copies `tool.py` + `skill.md` into your **project** — the nearest directo
 
 **Give each schedule handler a name of its own.** The scheduler Lambda answers `health_check` and runs `send_text`, `send_template` and `send_message` itself, before it looks up the `@app.on_schedule` handlers. A handler under one of those names never runs, and nothing warns.
 
-**Register a handler that starts an agent turn as `invoke_agent`.** The notification Lambda gives such a schedule 15 minutes' notice, but it cannot see your handlers, so it knows the operations that start a turn only by name (`AGENT_TURN_OPERATIONS`). A handler that calls `invoke_runtime` under another name gets no notice, and the agent can schedule its turns a minute apart.
+**Register a handler that starts an agent turn as `invoke_agent`.** The notification Lambda gives such a schedule 15 minutes' notice, but it cannot see your handlers, so it knows the operations that start a turn only by name (`AGENT_TURN_OPERATIONS`). A handler that calls `invoke_runtime` under another name gets no notice, and the agent can schedule its turns a minute apart. See "Notice for agent turns" in the SMART repo's `docs/events-scheduling.md` for the timing and the refusal.
 
 ---
 
