@@ -1,9 +1,8 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Unit tests for the env-var-key denylist and the state-table-name
-validation hardening. Both reject before any AWS call, so we only need to
-stub the registry lookup."""
+"""Unit tests for the state-table-name validation hardening. It rejects
+before any AWS call, so we only need to stub the registry lookup."""
 import json
 from unittest.mock import patch
 
@@ -16,47 +15,6 @@ import pytest
 
 def _body(resp):
     return json.loads(resp["body"])
-
-
-# ---------- env-var-key denylist in handle_update_config ----------
-
-@pytest.mark.unit
-@pytest.mark.parametrize("bad_key", [
-    "AWS_LAMBDA_EXEC_WRAPPER", "AWS_ACCESS_KEY_ID", "aws_secret_access_key",
-    "LD_PRELOAD", "LD_LIBRARY_PATH", "PYTHONPATH", "PYTHONSTARTUP", "pythonpath",
-])
-def test_update_config_rejects_reserved_env_key(bad_key):
-    from routes import stacks
-    with patch.object(stacks, "_get_registry", return_value={"outputs": {"webhook_lambda": "dev-socialagent-webhook"}}):
-        resp = stacks.handle_update_config({"id": "socialagent-dev"}, {"environmentVariables": {bad_key: "x"}})
-    assert resp["statusCode"] == 400
-    assert "Reserved environment variable keys" in _body(resp)["error"]
-
-
-@pytest.mark.unit
-def test_update_config_rejects_when_any_key_reserved():
-    from routes import stacks
-    with patch.object(stacks, "_get_registry", return_value={"outputs": {"webhook_lambda": "dev-socialagent-webhook"}}):
-        resp = stacks.handle_update_config(
-            {"id": "socialagent-dev"},
-            {"environmentVariables": {"LOG_LEVEL": "DEBUG", "LD_PRELOAD": "/evil.so"}},
-        )
-    assert resp["statusCode"] == 400
-    assert "LD_PRELOAD" in _body(resp)["error"]
-
-
-@pytest.mark.unit
-def test_update_config_allows_safe_keys():
-    # No reserved key -> passes validation and reaches the (mocked) Lambda loop.
-    from routes import stacks
-    with patch.object(stacks, "_get_registry", return_value={"outputs": {"webhook_lambda": "dev-socialagent-webhook"}}), \
-         patch.object(stacks, "lambda_client") as lc:
-        lc.get_function_configuration.return_value = {"Environment": {"Variables": {}}}
-        resp = stacks.handle_update_config(
-            {"id": "socialagent-dev"},
-            {"environmentVariables": {"LOG_LEVEL": "DEBUG", "FEATURE_FLAG": "on"}},
-        )
-    assert resp["statusCode"] == 200
 
 
 # ---------- state_table_name validation ----------

@@ -104,7 +104,7 @@ socialagent status           # outputs: runtime ARN, memory id, event API URL, .
 
 - `bedrock:InvokeModel` (the Claude model in `src/model.py`)
 - DynamoDB read/write on `STATE_TABLE_NAME`
-- Lambda invoke on `NOTIFICATION_LAMBDA_ARN` and `SCHEDULER_LAMBDA_ARN`
-- EventBridge Scheduler create/update/delete (via `SCHEDULER_ROLE_ARN`)
+- Lambda invoke on `NOTIFICATION_LAMBDA_ARN`, the notification Lambda's `runtime` alias, which sends only to the phone of a grant (the user of the turn, for 15 minutes) and creates the agent's schedules
+- EventBridge Scheduler get, list and delete on the stack's schedules (`SCHEDULER_PREFIX`)
 
 All permissions are provisioned automatically by `infra-terraform/modules/iam/`.
