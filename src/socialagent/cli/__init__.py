@@ -12,7 +12,7 @@ import sys
 from importlib import metadata
 from pathlib import Path
 
-from socialagent.cli._errors import ENVIRONMENTS, CliError
+from socialagent.cli._errors import CONSOLE_ENVIRONMENTS, ENVIRONMENTS, CliError
 from socialagent.cli.dev import cmd_dev
 from socialagent.cli.init import cmd_init
 from socialagent.cli.recipe_cmd import cmd_recipe_add, cmd_recipe_list
@@ -254,6 +254,37 @@ def main() -> None:
         help="Do not verify the project's Bedrock model is available in the Region",
     )
 
+    # socialagent console
+    p_console = sub.add_parser(
+        "console",
+        help="Deploy, plan or destroy the admin console from socialagent.console.<env>.yaml",
+    )
+    console_sub = p_console.add_subparsers(dest="console_command")
+    for name, text in (
+        ("deploy", "Apply, build and upload the UI, invalidate the CDN cache"),
+        ("plan", "Show the Terraform plan only; build and change nothing"),
+        ("destroy", "Tear down the admin console (Terraform asks unless --yes)"),
+    ):
+        p = console_sub.add_parser(name, help=text)
+        p.add_argument(
+            "--env",
+            default="dev",
+            choices=CONSOLE_ENVIRONMENTS,
+            help="Which socialagent.console.<env>.yaml to read (default: dev)",
+        )
+        if name != "plan":
+            p.add_argument(
+                "--yes",
+                action="store_true",
+                help="Apply without asking for confirmation",
+            )
+        p.add_argument(
+            "--tf-dir",
+            default="",
+            help="The console's infra-terraform/, with backend/ and the UI beside it "
+            "(default: the checkout's socialagent-admin-console/, else the CLI's own)",
+        )
+
     # socialagent secrets
     p_rt = sub.add_parser(
         "runtime", help="Check or update the project's vendored socialagent_runtime/"
@@ -297,13 +328,13 @@ def main() -> None:
     args = parser.parse_args()
 
     try:
-        _dispatch(args, parser, p_recipe, p_tmpl, p_cfg, p_sec, p_rt)
+        _dispatch(args, parser, p_recipe, p_tmpl, p_cfg, p_sec, p_rt, p_console)
     except CliError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         sys.exit(1)
 
 
-def _dispatch(args, parser, p_recipe, p_tmpl, p_cfg, p_sec, p_rt) -> None:
+def _dispatch(args, parser, p_recipe, p_tmpl, p_cfg, p_sec, p_rt, p_console) -> None:
     """Route parsed arguments to their command."""
     if args.command == "init":
         cmd_init(args)
@@ -346,6 +377,14 @@ def _dispatch(args, parser, p_recipe, p_tmpl, p_cfg, p_sec, p_rt) -> None:
             runtime_cmd.cmd_runtime_update(args)
         else:
             p_rt.print_help()
+            sys.exit(1)
+    elif args.command == "console":
+        from socialagent.cli import console_cmd  # noqa: PLC0415
+
+        if args.console_command in ("deploy", "plan", "destroy"):
+            getattr(console_cmd, args.console_command)(args)
+        else:
+            p_console.print_help()
             sys.exit(1)
     elif args.command == "config":
         from socialagent.cli.config_cmd import cmd_config  # noqa: PLC0415

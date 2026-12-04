@@ -166,6 +166,8 @@ Each project + environment is its own stack with its own Terraform workspace (`<
 
 Terraform sets all required environment variables on each Lambda and the runtime automatically — you never set them by hand. For the full list, see [Configuration](configuration.md). The repository's `make tf-plan`, `tf-apply` and `tf-destroy` targets, for contributors working on the Terraform itself, run `socialagent deploy --plan`, `deploy` and `destroy` in `projects/<project>` (`ENV=<project>-<env>`), so they take the same input, that project's `socialagent.<env>.yaml`; there is no hand-written tfvars.
 
+**The admin console** deploys separately, and needs no checkout: write `socialagent.console.<env>.yaml` and run `socialagent console deploy`, which runs the console's Terraform and builds its UI on your machine, so it needs Node.js 22.12 or later and npm besides Terraform and `python3`. [Deploy from a pip install](admin-console.md#deploy-from-a-pip-install) has the file's fields and the steps.
+
 ## Customize your handlers
 
 The scaffolded `handlers/` files are ready to deploy as-is. Add your business logic where indicated:

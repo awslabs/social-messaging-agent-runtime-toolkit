@@ -240,6 +240,50 @@ The Terraform backend and variables are environment-specific: `make ui-deploy`
 initializes with `envs/backend-<env>.hcl` and applies `envs/<env>.tfvars`
 (default env is `dev`).
 
+### Deploy from a pip install
+
+`socialagent console` deploys the console with no clone of the repository. The `smart-socialagent` wheel carries the console's Terraform, its backend and the UI source with its lock file, and the command runs the four steps `make ui-deploy` runs. The UI is built on your machine, as with `make ui-deploy`, because the Cognito ids and the API URL are baked into its JavaScript.
+
+You need on `PATH`:
+
+- Terraform 1.7 or later; 1.10 or later while `state.use_lockfile` is on, which is the default.
+- Node.js 22.12 or later, and npm.
+- `python3` with pip, 3.10 or later (see the previous section for why), which Terraform calls to package the backend.
+
+And AWS credentials for the account, with the permissions the console's Terraform needs and `cloudfront:CreateInvalidation`, which the CLI calls itself. The state bucket and the shared runtime bucket must exist: `socialagent bootstrap` creates both for your agent stacks, and the console can use the same ones.
+
+Write `socialagent.console.<env>.yaml` in the directory you will run the command from (the console's environments are `dev`, `staging` and `prod`, and `environment` must match `--env`):
+
+```yaml
+project_name: socialagent-admin
+environment: dev
+aws_region: us-east-1
+admin_emails:
+  - you@example.com
+shared_runtime_bucket: socialagent-runtime-123456789012
+tags:                      # optional
+  team: messaging
+state:
+  bucket: socialagent-terraform-state-123456789012-dev
+  key: socialagent-admin-console/terraform.tfstate   # the default
+  region: us-east-1        # default: aws_region
+  use_lockfile: true       # the default
+```
+
+Then:
+
+```bash
+socialagent console plan --env dev       # init and plan; builds nothing
+socialagent console deploy --env dev     # apply, build the UI, upload, invalidate
+socialagent console destroy --env dev    # Terraform asks to confirm unless --yes
+```
+
+`deploy` shows the plan and asks before it applies; `--yes` applies without asking. It needs a terminal for the question otherwise. The second apply, which uploads the built UI, does not ask, as in `make ui-deploy`. The command prints the console's URL at the end.
+
+Outside a checkout the CLI copies the console it ships into `.socialagent/console/` and runs Terraform and npm there; that copy is managed by the CLI and refreshed when the CLI's copy changes, so edits there are overwritten. A refresh keeps Terraform's local files, the backend build, `node_modules/` and `dist/`. The variables the YAML sets go to `.socialagent/console.<env>.tfvars.json` and Terraform's data directory is `.socialagent/console-terraform/<env>/`; `.socialagent/` is ignored by git. Inside a SMART checkout the command runs the checkout's `socialagent-admin-console/` instead, and `--tf-dir <dir>/infra-terraform` runs a console of your own, with `backend/` and the UI beside it.
+
+A console deployed with `make ui-deploy` can move to the command: give `state` the bucket, key and region of its `envs/backend-<env>.hcl` and the YAML the values of its `envs/<env>.tfvars` (leave out `build_dir`, which the CLI sets), and run `socialagent console plan` first to check that it plans no changes beyond the UI's files.
+
 ### Serving the console on a custom domain
 
 The distribution uses CloudFront's default `*.cloudfront.net` certificate, on which CloudFront fixes the viewer security policy at `TLSv1`, so the console accepts TLS 1.0 and 1.1 connections; `minimum_protocol_version` takes effect only with a certificate of your own, as the comment on `viewer_certificate` in `socialagent-admin-console/infra-terraform/modules/frontend/main.tf` explains. In production serve the console on a domain of your own. The console's Terraform has no variable for one, so edit that module: request an ACM certificate for the domain in us-east-1, the only Region CloudFront takes certificates from; add the domain to the distribution's `aliases`; and replace `cloudfront_default_certificate = true` with `acm_certificate_arn`, `ssl_support_method = "sni-only"` and `minimum_protocol_version = "TLSv1.2_2021"`. Then point the domain's DNS at the distribution. The API's allowed CORS origin (`cors_allow_origin`) and the Cognito app client's callback and logout URLs are built from the CloudFront domain (`module.frontend.cloudfront_url` and `module.frontend.cloudfront_domain` in `socialagent-admin-console/infra-terraform/main.tf`), so set them to the new domain as well: until the CORS origin matches, the browser blocks every API call the console makes from it.

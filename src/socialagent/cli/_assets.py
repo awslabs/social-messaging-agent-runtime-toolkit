@@ -1,7 +1,7 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Locate the CLI's data directories (``blueprints/``, ``recipes/``, ``socialagent-runtime/``, ``infra-terraform/``).
+"""Locate the CLI's data directories (``blueprints/``, ``recipes/``, ``socialagent-runtime/``, ``infra-terraform/``, ``console/``).
 
 These directories are template-as-code: ``socialagent init`` and ``socialagent recipe add`` copy
 them verbatim into a new project, and nothing imports them at runtime. They live
@@ -17,7 +17,9 @@ the packaged one is what external users get, the checkout one is what the test
 suite and `uv run socialagent` use. ``infra-terraform/`` lands under
 ``_assets/`` too, through an ``only-include`` (``pyproject.toml`` says why),
 and is what ``_infra`` copies into a project that has no checkout to run
-Terraform from.
+Terraform from. The admin console's Terraform, backend and UI source land in
+``_assets/console/`` the same way, in the layout ``socialagent-admin-console/``
+has, for ``socialagent console``.
 """
 
 from __future__ import annotations
@@ -63,3 +65,8 @@ def socialagent_runtime_dir() -> Path:
 def terraform_dir() -> Path:
     """The stack's Terraform root, which ``_infra`` materializes into a project."""
     return _resolve("infra-terraform", "infra-terraform")
+
+
+def console_dir() -> Path:
+    """The admin console (Terraform, backend, UI source) that ``socialagent console`` deploys."""
+    return _resolve("console", "socialagent-admin-console")
