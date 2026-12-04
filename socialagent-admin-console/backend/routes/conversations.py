@@ -46,7 +46,13 @@ def _log_memory_failure(event: str, exc: Exception) -> str:
 
 
 def handle_delete_all_conversations(params, _body):
-    """Delete ALL memory events for ALL actors in a stack."""
+    """Delete ALL memory events for ALL actors in a stack.
+
+    Reads every page of actors, of each actor's sessions and of each session's
+    events. Answers 502 with the counts when an event could not be deleted or
+    listed, since conversations are then still there, at least in part. Nothing
+    left to delete is a 200 with ``deleted: 0``.
+    """
     config = _get_registry(params["id"])
     if not config:
         return _json(404, {"error": "Stack not found"})
@@ -56,25 +62,71 @@ def handle_delete_all_conversations(params, _body):
     region = config.get("region", REGION)
     try:
         agentcore = boto3.client("bedrock-agentcore", region_name=region)
-        actors = agentcore.list_actors(memoryId=memory_id, maxResults=50).get("actorSummaries", [])
-        total_deleted = 0
-        for actor in actors:
-            aid = actor["actorId"]
-            sessions = agentcore.list_sessions(memoryId=memory_id, actorId=aid, maxResults=50)
-            for s in sessions.get("sessionSummaries", []):
-                sid = s["sessionId"]
-                while True:
-                    events = agentcore.list_events(memoryId=memory_id, actorId=aid, sessionId=sid, maxResults=100)
-                    batch = events.get("events", [])
-                    if not batch:
-                        break
-                    for ev in batch:
-                        try:
-                            agentcore.delete_event(memoryId=memory_id, actorId=aid, sessionId=sid, eventId=ev["eventId"])
-                            total_deleted += 1
-                        except Exception:
-                            logger.exception("handler_error")
-        return _json(200, {"deleted": total_deleted, "actors": len(actors)})
+        deleted = 0
+        failed = 0
+        unlisted = False
+        actor_count = 0
+        actors_kwargs: dict = {"memoryId": memory_id, "maxResults": 100}
+        while True:
+            try:
+                actors_resp = agentcore.list_actors(**actors_kwargs)
+            except Exception as e:
+                unlisted = True
+                _log_memory_failure("list_actors_failed", e)
+                break
+            for actor in actors_resp.get("actorSummaries", []):
+                actor_count += 1
+                aid = actor["actorId"]
+                sessions_kwargs: dict = {"memoryId": memory_id, "actorId": aid, "maxResults": 100}
+                session_ids = []
+                try:
+                    while True:
+                        sessions_resp = agentcore.list_sessions(**sessions_kwargs)
+                        session_ids.extend(s["sessionId"] for s in sessions_resp.get("sessionSummaries", []))
+                        next_tok = sessions_resp.get("nextToken")
+                        if not next_tok:
+                            break
+                        sessions_kwargs["nextToken"] = next_tok
+                except Exception as e:
+                    unlisted = True
+                    _log_memory_failure("list_sessions_failed", e)
+                for sid in session_ids:
+                    events_kwargs: dict = {"memoryId": memory_id, "actorId": aid, "sessionId": sid, "maxResults": 100}
+                    try:
+                        while True:
+                            events = agentcore.list_events(**events_kwargs)
+                            for ev in events.get("events", []):
+                                try:
+                                    agentcore.delete_event(memoryId=memory_id, actorId=aid, sessionId=sid, eventId=ev["eventId"])
+                                    deleted += 1
+                                except Exception as e:
+                                    # Keep deleting the rest; the count reports it.
+                                    failed += 1
+                                    _log_memory_failure("delete_event_failed", e)
+                            next_tok = events.get("nextToken")
+                            if not next_tok:
+                                break
+                            events_kwargs["nextToken"] = next_tok
+                    except Exception as e:
+                        unlisted = True
+                        _log_memory_failure("list_events_failed", e)
+            next_tok = actors_resp.get("nextToken")
+            if not next_tok:
+                break
+            actors_kwargs["nextToken"] = next_tok
+        if failed or unlisted:
+            summary = f"Deleted {deleted} events"
+            if failed:
+                summary += f"; {failed} could not be deleted"
+            if unlisted:
+                summary += "; some could not be listed"
+            rid = request_id()
+            body = {"error": f"{summary} (request id {rid})" if rid else summary,
+                    "deleted": deleted, "failed": failed, "actors": actor_count}
+            if rid:
+                body["requestId"] = rid
+            return _json(502, body)
+        return _json(200, {"deleted": deleted, "actors": actor_count})
     except Exception:
         return _error(500, "Delete failed")
 
