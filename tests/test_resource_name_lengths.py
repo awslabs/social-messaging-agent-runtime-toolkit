@@ -5,18 +5,21 @@
 
 The names are built from ``environment`` and ``project_name``, so the longest
 of each that ``infra-terraform/variables.tf`` accepts makes the longest name.
-Terraform checks neither against the services' limits, so a name that is too
-long passes ``validate`` and ``plan`` and fails at ``apply``, part way through
-creating the stack (#246).
+``variables.tf`` checks neither against the services' limits (#246). With
+per-stack buckets ``plan`` already refused a longer ``test`` or ``prod`` name,
+so nothing was created; with ``shared_runtime_bucket`` set the name got as far
+as ``apply`` and failed part way through creating the stack.
 
 The check reads the ``.tf`` sources, with no Terraform binary: each name
 attribute of a resource, written as one quoted string that interpolates the
 stack's prefix, is rebuilt from the longest values and compared with
 ``LIMITS``. A new resource type or name attribute has no entry there, which
 fails the test until its limit is added, and a name attribute that uses the
-prefix in any other form fails until the check can rebuild it. Names the code
-builds at run time, such as EventBridge schedule names, are not in the ``.tf``
-files and have tests of their own.
+prefix on one line in a form the scan cannot rebuild (a conditional, a function
+call) fails too. A name held in a local, passed in as a module variable or
+written across several lines is not checked; none is written that way today.
+Names the code builds at run time, such as EventBridge schedule names, are not
+in the ``.tf`` files and have tests of their own.
 """
 
 from __future__ import annotations
@@ -40,6 +43,7 @@ LIMITS: dict[tuple[str, str], int | None] = {
     ("aws_s3_bucket", "bucket"): 63,
     ("aws_iam_role", "name"): 64,
     ("aws_iam_role_policy", "name"): 128,
+    ("aws_iam_policy", "name"): 128,
     # The API takes an ARN up to 140; the name alone is 64.
     ("aws_lambda_function", "function_name"): 64,
     ("aws_lambda_layer_version", "layer_name"): 140,
@@ -85,7 +89,12 @@ _ATTR = re.compile(r'^\s*([a-z_]+)\s*=\s*"(.*)"\s*$')
 _PREFIX_DEF = re.compile(
     r'\b(prefix(?:_s3|_underscore)?)\s*=\s*("(?:\$\{[^}]*\}|[^"$])*"|lower\(local\.prefix\))'
 )
-_STACK_INPUTS = ("${local.prefix", "${var.environment}", "${var.project_name}")
+_STACK_INPUTS = (
+    "${local.prefix",
+    "${local.stack_id}",
+    "${var.environment}",
+    "${var.project_name}",
+)
 _ANY_ATTR = re.compile(r"^\s*([a-z_]+)\s*=\s*(.+?)\s*$")
 _STACK_REFERENCE = re.compile(
     r"local\.(?:prefix|stack_id)|var\.(?:project_name|environment)"
@@ -116,16 +125,37 @@ def _resolve(template: str, prefixes: dict[str, str], env: str, project: str) ->
     for name in ("prefix_underscore", "prefix_s3", "prefix"):
         if name in prefixes:
             out = out.replace(f"${{local.{name}}}", prefixes[name])
+    out = out.replace("${local.stack_id}", f"{project}-{env}")
     out = out.replace("${local.account_id}", ACCOUNT_ID)
     return out.replace("${data.aws_caller_identity.current.account_id}", ACCOUNT_ID)
+
+
+def _locals_blocks(text: str) -> list[str]:
+    """The bodies of ``text``'s top-level ``locals`` blocks, comments removed.
+
+    So a lifecycle rule's ``filter { prefix = ... }`` or a commented-out line
+    cannot stand in for the module's prefix."""
+    text = "\n".join(
+        line for line in text.splitlines() if not line.lstrip().startswith(("#", "//"))
+    )
+    bodies = []
+    for match in re.finditer(r"^locals\s*\{", text, re.MULTILINE):
+        depth, start = 1, match.end()
+        for index in range(start, len(text)):
+            depth += {"{": 1, "}": -1}.get(text[index], 0)
+            if depth == 0:
+                bodies.append(text[start:index])
+                break
+    return bodies
 
 
 def _prefixes(directory: Path, env: str, project: str) -> dict[str, str]:
     """The prefix locals one module (or the root) defines, resolved."""
     found: dict[str, str] = {}
     for tf in sorted(directory.glob("*.tf")):
-        for name, value in _PREFIX_DEF.findall(tf.read_text()):
-            found[name] = value
+        for body in _locals_blocks(tf.read_text()):
+            for name, value in _PREFIX_DEF.findall(body):
+                found[name] = value
     resolved: dict[str, str] = {}
     for name in ("prefix", "prefix_underscore", "prefix_s3"):
         value = found.get(name)
@@ -252,8 +282,10 @@ def test_cli_rules_match_terraform():
     from socialagent.cli import _schema
     from socialagent.cli.init import PROJECT_NAME_PATTERN
 
-    assert _schema._PROJECT_RE.pattern == PROJECT_NAME_PATTERN
     tf = (TF_ROOT / "variables.tf").read_text()
+    project = tf[tf.index('variable "project_name"') :]
+    terraform_pattern = re.search(r'regex\("([^"]+)"', project).group(1)
+    assert _schema._PROJECT_RE.pattern == PROJECT_NAME_PATTERN == terraform_pattern
     block = tf[tf.index('variable "environment"') :]
     envs = re.findall(
         r'"([a-z]+)"', re.search(r"contains\(\[([^\]]+)\]", block).group(1)
