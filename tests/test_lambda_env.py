@@ -17,6 +17,8 @@ from pathlib import Path
 
 import pytest
 
+from socialagent.config import RuntimeSessionConfig
+
 LAMBDAS_TF = (
     Path(__file__).parent.parent / "infra-terraform" / "modules" / "lambdas" / "main.tf"
 )
@@ -72,3 +74,25 @@ def test_notification_media_read_excludes_audit_trails() -> None:
     assert "var.s3_bucket_arns" not in statement
     assert "var.media_bucket_arn" in statement
     assert "for root in local.agent_media_roots" in statement
+
+
+_SESSION_KEY = "RUNTIME_SESSION_KEY_SECRET_ARN"
+
+
+def test_the_runtime_session_key_variable_is_the_one_the_sdk_reads(monkeypatch):
+    monkeypatch.setenv(_SESSION_KEY, "arn:aws:secretsmanager:us-east-1:1:secret:k")
+    assert RuntimeSessionConfig.from_env().key_secret_arn.endswith(":secret:k")
+
+
+@pytest.mark.parametrize(
+    "function, gets_it",
+    [("webhook", True), ("scheduler", True), ("notification", False), ("event", False)],
+)
+def test_only_the_lambdas_that_start_turns_know_the_runtime_session_key(
+    function: str, gets_it: bool
+) -> None:
+    """The webhook and the scheduler Lambda build runtime session ids
+    (socialagent.runtime_session); the others may not read the key, so it is
+    not in common_env."""
+    assert _has(_SESSION_KEY, function) is gets_it, function
+    assert _SESSION_KEY not in _common_env()

@@ -418,7 +418,8 @@ module "iam" {
   # The guardrail the webhook's image and PDF calls pass, the agent's.
   guardrail_arn = local.effective_guardrail_arn
 
-  recipient_grant_key_arn = aws_kms_key.recipient_grant.arn
+  recipient_grant_key_arn        = aws_kms_key.recipient_grant.arn
+  runtime_session_key_secret_arn = aws_secretsmanager_secret.runtime_session_key.arn
 
   depends_on = [module.memory]
 }
@@ -563,6 +564,11 @@ module "lambdas" {
   agent_runtime_arn       = module.runtime.runtime_arn
   scheduler_role_arn      = module.iam.scheduler_role_arn
   recipient_grant_key_arn = aws_kms_key.recipient_grant.arn
+  # The webhook and the scheduler Lambda only (see modules/lambdas). Naming
+  # the version keeps a first apply from giving either Lambda the ARN before
+  # the key has a value. Its secret_id is the secret's ARN; its arn is
+  # deprecated, and 6.37, the lowest versions.tf allows, has no secret_arn.
+  runtime_session_key_secret_arn = aws_secretsmanager_secret_version.runtime_session_key.secret_id
   # The schedule op's target, the runtime's SCHEDULER_LAMBDA_ARN above. Root
   # data sources are known at plan; the module's are deferred by depends_on.
   scheduler_lambda_arn_for_ops = var.enable_scheduler_lambda ? "arn:aws:lambda:${local.region}:${local.account_id}:function:${local.prefix}-scheduler" : ""
@@ -642,6 +648,37 @@ resource "random_password" "webhook_secret" {
 resource "aws_secretsmanager_secret_version" "webhook_secret" {
   secret_id     = aws_secretsmanager_secret.webhook_secret.id
   secret_string = jsonencode({ webhook_secret = random_password.webhook_secret.result })
+}
+
+# =============================================================================
+# RUNTIME SESSION KEY
+#
+# The key of the HMAC that names each user's AgentCore Runtime session
+# (socialagent.runtime_session). AgentCore records the session id on every
+# span, in the baggage of the agent's AWS calls and in the runtime's log lines,
+# so the id holds a keyed hash of the number, never the number. Only the
+# webhook and the scheduler Lambda may read it (modules/iam). Never rotated: a
+# new key only starts each user one new runtime session, and the conversation
+# history, kept under the AgentCore Memory ids, stays. For the same reason a
+# destroy deletes it at once: a recovery window would keep nothing worth
+# restoring and would stop the stack from being created again under its name.
+# =============================================================================
+
+resource "aws_secretsmanager_secret" "runtime_session_key" {
+  name                    = "${local.prefix}-runtime-session-key"
+  description             = "Key of the HMAC that names each user's AgentCore Runtime session"
+  recovery_window_in_days = 0
+}
+
+resource "random_password" "runtime_session_key" {
+  length  = 48
+  special = false
+}
+
+# The key itself, not JSON: nothing else reads this secret.
+resource "aws_secretsmanager_secret_version" "runtime_session_key" {
+  secret_id     = aws_secretsmanager_secret.runtime_session_key.id
+  secret_string = random_password.runtime_session_key.result
 }
 
 # =============================================================================

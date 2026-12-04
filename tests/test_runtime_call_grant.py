@@ -22,6 +22,7 @@ from botocore.exceptions import ClientError, EndpointConnectionError, ReadTimeou
 from socialagent.constants import SCHEDULED_SESSION_PREFIX
 from socialagent.grants import verify_grant
 from socialagent.handlers import runtime_call
+from socialagent.runtime_session import runtime_session_id
 from tests.test_recipient_grant import KEY_ARN, FakeKms
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -93,6 +94,61 @@ def test_scheduled_session_gets_scheduled_source(wired):
         )["src"]
         == "scheduled"
     )
+
+
+@pytest.mark.parametrize(
+    "schedule_id, source", [(None, "conversation"), ("s-1", "scheduled")]
+)
+def test_the_hashed_session_ids_get_the_grant_source_of_their_kind(
+    wired, schedule_id, source
+):
+    """runtime_session keeps the task prefix, so a task's grant is still
+    ``scheduled`` and the schedule op still refuses it."""
+    runtime, kms, _ = wired
+    session = runtime_session_id(PHONE, schedule_id=schedule_id)
+    runtime_call.invoke_runtime(RUNTIME_ARN, session, _payload(), "us-east-1")
+    assert runtime.calls[-1]["runtimeSessionId"] == session
+    grant = _sent(runtime)["socialagent"]["grant"]
+    assert verify_grant(grant, phone=PHONE, kms_client=kms)["src"] == source
+
+
+@pytest.fixture
+def plain_records():
+    """Records as the call site writes them, with no masking factory.
+
+    Importing ``socialagent`` installed one for the whole run, and it would cut
+    a number in the line whatever invoke_runtime passed.
+    """
+    installed = logging.getLogRecordFactory()
+    logging.setLogRecordFactory(logging.LogRecord)
+    yield
+    logging.setLogRecordFactory(installed)
+
+
+def test_each_try_logs_the_session_an_operator_stops(wired, caplog, plain_records):
+    """The id holds no number, so the line names it whole beside the masked
+    phone, and stop-runtime-session takes it from there."""
+    session = runtime_session_id(PHONE)
+    with caplog.at_level(logging.INFO, logger=runtime_call.__name__):
+        runtime_call.invoke_runtime(RUNTIME_ARN, session, _payload(), "us-east-1")
+    assert f"AgentCore session for +...0100: {session}" in caplog.messages
+    assert "5550100" not in caplog.text
+
+
+def test_a_session_id_that_holds_a_number_is_logged_cut(wired, caplog, plain_records):
+    """An event handler names its turn's session itself, so the line masks the
+    id as well: one built from the number logs only its last four digits, and
+    AgentCore still gets it as passed."""
+    runtime, _, _ = wired
+    session = "order-followup-525555550100-session"
+    with caplog.at_level(logging.INFO, logger=runtime_call.__name__):
+        runtime_call.invoke_runtime(RUNTIME_ARN, session, _payload(), "us-east-1")
+    assert (
+        "AgentCore session for +...0100: order-followup-...0100-session"
+        in caplog.messages
+    )
+    assert "5550100" not in caplog.text
+    assert runtime.calls[-1]["runtimeSessionId"] == session
 
 
 def test_grant_source_keyword(wired):
@@ -192,3 +248,28 @@ def test_every_turn_starter_goes_through_invoke_runtime(path):
     file = REPO_ROOT / path
     assert _calls_invoke_runtime(file), path
     assert "invoke_agent_runtime(" not in file.read_text(), path
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "src/socialagent/handlers/webhook.py",
+        "blueprints/personal-assistant/handlers/scheduler.py",
+    ],
+)
+def test_every_turn_starter_builds_its_session_with_runtime_session_id(path):
+    """AgentCore records the runtime session id on every span (#216), so both
+    turn starters name it with the one builder whose ids hold no number. The
+    webhook's and the task's own tests check the id each one sends."""
+    tree = ast.parse((REPO_ROOT / path).read_text())
+    imported = any(
+        isinstance(n, ast.ImportFrom)
+        and n.module == "socialagent.runtime_session"
+        and any(a.name == "runtime_session_id" for a in n.names)
+        for n in ast.walk(tree)
+    )
+    called = any(
+        isinstance(n, ast.Call) and getattr(n.func, "id", None) == "runtime_session_id"
+        for n in ast.walk(tree)
+    )
+    assert imported and called, path

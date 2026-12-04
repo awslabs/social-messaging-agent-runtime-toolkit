@@ -185,7 +185,7 @@ Terraform uploads the agent source to S3, a CodeBuild job installs its `requirem
 
 ## PII Log Masking
 
-When `enable_pii_log_protection` is `true` (the default), a CloudWatch Logs [data protection policy](https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/mask-sensitive-log-data.html) is attached to each Lambda log group and to the agent runtime's to mask phone numbers, full names, and email addresses. The runtime's also masks a number with a leading `+`, of any country, in the usual formats, a national number written in groups, the session ids that hold the user's number and the schedule ids the runtime generates from it, and keeps its events 30 days, like the Lambda groups ([The agent runtime's log group](../docs/configuration.md#the-agent-runtimes-log-group)). Both variables are set under `terraform:` in the project's `socialagent.<env>.yaml`:
+When `enable_pii_log_protection` is `true` (the default), a CloudWatch Logs [data protection policy](https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/mask-sensitive-log-data.html) is attached to each Lambda log group and to the agent runtime's to mask phone numbers, full names, and email addresses. The runtime's also masks a number with a leading `+`, of any country, in the usual formats, a national number written in groups, the AgentCore Memory session ids that hold the user's number (the AgentCore Runtime session id is a keyed hash of it and holds none) and the schedule ids the runtime generates from it, and keeps its events 30 days, like the Lambda groups ([The agent runtime's log group](../docs/configuration.md#the-agent-runtimes-log-group)). Both variables are set under `terraform:` in the project's `socialagent.<env>.yaml`:
 
 ```yaml
 terraform:
@@ -232,6 +232,8 @@ Destroys all resources including AgentCore Runtime, Memory, ECR repository, and 
 | `security-logging/` | `main.tf` | CloudTrail + Bedrock logging |
 | `templates/` | `main.tf` | WhatsApp template sync via CodeBuild |
 | `sns-testing/` | `main.tf` | Dev/test notification topic |
+
+The root also creates two secrets with values Terraform generates, so both values are in the Terraform state: the event API's webhook secret (`<env>-<project>-event-webhook-secret`) and the runtime session key (`<env>-<project>-runtime-session-key`), which names each user's AgentCore Runtime session so that the id AgentCore records on every span holds no number (`socialagent.runtime_session`), and which only the webhook and the scheduler Lambda may read. Neither is rotated: a new runtime session key only starts each user one new runtime session. The webhook and the scheduler Lambda read that key once per cold start, so a key replaced in place (the same secret with a new value) reaches neither while it stays warm: restart both right after, with the admin console's per-Lambda Restart or any `aws lambda update-function-configuration`, or until they restart one user's turns can run in two runtime sessions at once, no longer one after the other. A destroy deletes the runtime session key at once and schedules the webhook secret for deletion with a 7-day recovery window, so a stack created again under the same name within those days fails on the webhook secret's name until it is restored or deleted.
 
 ## AWS Content Disclaimer
 

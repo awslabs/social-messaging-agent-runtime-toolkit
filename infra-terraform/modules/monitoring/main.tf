@@ -73,9 +73,12 @@ locals {
   # user's full number appears there: with a leading + in any common format (the
   # managed PhoneNumber identifiers cover a few countries, and none covers +52),
   # as a national number written in groups (two or three digits, then three or
-  # four, then four), and inside the ids SMART builds from it, the
-  # conversation's session id, a scheduled task's session id
-  # (scheduled-task-<digits>-scheduled-<schedule id>) and the schedule id
+  # four, then four), and inside the ids SMART builds from it: the AgentCore
+  # Memory session ids of a conversation and of a scheduled task
+  # (scheduled-task-<digits>-scheduled-<schedule id>), which were the runtime
+  # session ids too until those became a keyed hash (#216; events stored before
+  # it, and a personal-assistant project that has not merged its
+  # handlers/scheduler.py, still have them), and the schedule id
   # scheduler.schedule generates (<digits>-<operation>-<hash>), which
   # personal-assistant's tools return to the model. A number's groups may be
   # separated by up to two characters, any but a letter, a digit, a backslash or

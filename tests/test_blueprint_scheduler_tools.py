@@ -25,6 +25,8 @@ from pathlib import Path
 
 import pytest
 
+from socialagent.runtime_session import runtime_session_id
+
 pytest.importorskip("strands")
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -1009,7 +1011,7 @@ def test_personal_assistant_scheduled_task_creates_no_schedules(tmp_path, monkey
     work."""
     sessions = {
         "scheduled": _scheduled_task_session(monkeypatch),
-        "conversation": "whatsapp-session-conversation-15551234567",
+        "conversation": runtime_session_id(PHONE),
         "none": None,
     }
     out = _run_blueprint(
@@ -1108,11 +1110,14 @@ def test_personal_assistant_tools_see_the_session_agentcore_sends(
     """AgentCore passes the runtime session id in a request header, and the
     tools read it through the turn: BedrockAgentCoreApp runs the entrypoint
     on its own event loop and Strands runs the tool on another thread, each
-    with a copy of the request's context."""
+    with a copy of the request's context. Neither id holds the number
+    (socialagent.runtime_session): the tools tell a task by its prefix."""
     sessions = {
         "scheduled": _scheduled_task_session(monkeypatch),
-        "conversation": "whatsapp-session-conversation-15551234567",
+        "conversation": runtime_session_id(PHONE),
     }
+    for session in sessions.values():
+        assert not any(c.isdigit() for c in session), session
     out = _run_blueprint(
         tmp_path,
         "personal-assistant",

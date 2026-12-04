@@ -30,7 +30,8 @@ variables {
   state_table_arn    = "arn:aws:dynamodb:us-east-1:123456789012:table/dev-acme-state"
   media_bucket_arn   = "arn:aws:s3:::dev-acme-media"
 
-  recipient_grant_key_arn = "arn:aws:kms:us-east-1:123456789012:key/11111111-2222-3333-4444-555555555555"
+  recipient_grant_key_arn        = "arn:aws:kms:us-east-1:123456789012:key/11111111-2222-3333-4444-555555555555"
+  runtime_session_key_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:dev-acme-runtime-session-key-AbCdEf" # pragma: allowlist secret
 }
 
 run "no_account_wide_agentcore" {

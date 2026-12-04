@@ -3878,6 +3878,42 @@ def test_only_the_lambda_roles_that_mint_or_verify_name_the_grant_key():
     }, named
 
 
+def test_only_the_lambdas_that_start_turns_may_read_the_runtime_session_key():
+    """The key that names each user's runtime session (#216) is read by the
+    webhook and by the scheduler Lambda, which shares the event Lambda's role,
+    so that grant holds only for calls from the scheduler function. No other
+    policy names the secret, and none grants more than GetSecretValue."""
+    named = {}
+    for path in sorted(IAM.glob("*.tf")):
+        text = _code(path.read_text())
+        for name in re.findall(r'resource "aws_iam_role_policy" "([^"]+)"', text):
+            block = _block(text, f'resource "aws_iam_role_policy" "{name}"')
+            for statement in _statements(block):
+                if "var.runtime_session_key_secret_arn" in statement:
+                    named.setdefault(name, []).append(statement)
+    assert sorted(named) == ["event_handler", "lambda_custom"], sorted(named)
+    for statements in named.values():
+        assert len(statements) == 1, statements
+        assert _assigned(statements[0], "Effect") == '"Allow"'
+        assert _assigned(statements[0], "Action") == '["secretsmanager:GetSecretValue"]'
+    assert "Condition" not in named["lambda_custom"][0]
+    condition = _assigned(named["event_handler"][0], "ArnEquals")
+    assert '"lambda:SourceFunctionArn"' in condition, condition
+    assert condition.endswith(':function:${local.prefix}-scheduler" }'), condition
+
+
+def test_the_lambdas_name_the_runtime_session_key_once_it_has_a_value():
+    """The secret's own ARN would let a first apply give the webhook its ARN
+    before the key has a value, failing turns until it does; the version's
+    secret_id is the same ARN and makes the Lambdas wait. The tftests cannot
+    tell the two apart, since both plan to one placeholder ARN."""
+    root = _code((INFRA / "main.tf").read_text())
+    assert (
+        _assigned(_block(root, 'module "lambdas"'), "runtime_session_key_secret_arn")
+        == "aws_secretsmanager_secret_version.runtime_session_key.secret_id"
+    )
+
+
 def test_runtime_role_allows_no_keyless_state_calls():
     """Scan, PartiQL and ConditionCheckItem stay ungranted on the runtime role,
     so the only DynamoDB calls it can make are the keyed ones its state Denies

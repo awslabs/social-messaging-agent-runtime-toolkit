@@ -248,3 +248,117 @@ def test_a_retried_task_logs_the_user_masked(scheduler, caplog) -> None:
     ]
     assert retried, "the throttled try was not logged"
     assert all("5555550100" not in line and "0100" in line for line in retried)
+
+
+# ── the task's runtime session holds no number (#216) ──────────────────────────
+
+_TASK = {
+    "phone": "+525555550100",
+    "prompt": "Resume mis pendientes",
+    "schedule_id": "525555550100-invoke_agent-abcd1234",
+}
+
+
+def _recorded_turns(scheduler, monkeypatch) -> list[tuple[str, dict]]:
+    """Each (runtime session id, payload) the handler starts a turn with."""
+    turns: list[tuple[str, dict]] = []
+
+    def invoke_runtime(_arn, session_id, payload, _region, _read_timeout):
+        turns.append((session_id, payload))
+        return {"result": "Listo."}
+
+    monkeypatch.setattr(scheduler, "invoke_runtime", invoke_runtime)
+    return turns
+
+
+def test_a_task_runs_in_a_runtime_session_that_holds_no_number(
+    scheduler, monkeypatch
+) -> None:
+    """AgentCore records the runtime session id on every span of the turn, so
+    it is the keyed hash of the number and the schedule id, under the prefix
+    that makes the grant ``scheduled`` and the tools refuse to schedule."""
+    from socialagent.runtime_session import runtime_session_id
+
+    turns = _recorded_turns(scheduler, monkeypatch)
+    asyncio.run(scheduler.handle_invoke_agent(dict(_TASK), _ctx()))
+
+    [(session, _)] = turns
+    assert session == runtime_session_id(
+        _TASK["phone"], schedule_id=_TASK["schedule_id"]
+    )
+    assert session.startswith("scheduled-task-")
+    assert not re.search(r"\d", session), session
+
+
+def test_a_task_keeps_its_memory_session_and_actor(scheduler, monkeypatch) -> None:
+    """The task's history stays where it was: only the runtime session changed."""
+    turns = _recorded_turns(scheduler, monkeypatch)
+    asyncio.run(scheduler.handle_invoke_agent(dict(_TASK), _ctx()))
+
+    [(_, payload)] = turns
+    assert payload["socialagent"]["session_id"] == (
+        "scheduled-task-525555550100-scheduled-525555550100-invoke_agent-abcd1234"
+    )
+    assert payload["socialagent"]["actor_id"] == "525555550100"
+
+
+def test_a_task_whose_lambda_cannot_read_the_key_sends_the_fallback(
+    scheduler, monkeypatch
+) -> None:
+    """No key, no turn: never a runtime session id that holds the number, and
+    nothing escapes to the DLQ, since the user is told."""
+    from socialagent import runtime_session
+
+    monkeypatch.setattr(runtime_session, "_cached_key", None)
+    monkeypatch.delenv("RUNTIME_SESSION_KEY_SECRET_ARN", raising=False)
+    turns = _recorded_turns(scheduler, monkeypatch)
+    ctx = _ctx()
+    asyncio.run(scheduler.handle_invoke_agent(dict(_TASK), ctx))
+
+    assert turns == []
+    ctx.send_text.assert_awaited_once_with(
+        "+525555550100", "⚠️ No pude completar la tarea programada."
+    )
+    ctx.send_template.assert_not_awaited()
+
+
+def test_a_task_under_socialagent_dev_runs_without_the_stack_key(
+    scheduler, monkeypatch
+) -> None:
+    """``socialagent dev --cloud`` runs this handler against the deployed
+    runtime with no stack secret to read: the dev sentinel gives the session a
+    key of the process, so the task still runs, in a session that holds no
+    number."""
+    from socialagent import runtime_session
+    from socialagent.constants import DEV_MODE_VALUE
+
+    monkeypatch.setattr(runtime_session, "_cached_key", None)
+    monkeypatch.setenv("RUNTIME_SESSION_KEY_SECRET_ARN", DEV_MODE_VALUE)
+    turns = _recorded_turns(scheduler, monkeypatch)
+    ctx = _ctx()
+    asyncio.run(scheduler.handle_invoke_agent(dict(_TASK), ctx))
+
+    [(session, _)] = turns
+    assert session.startswith("scheduled-task-")
+    assert not re.search(r"\d", session), session
+    ctx.send_template.assert_awaited_once()
+
+
+def test_a_task_with_a_null_schedule_id_still_runs_as_a_task(
+    scheduler, monkeypatch
+) -> None:
+    """``runtime_session_id`` reads ``schedule_id=None`` as the conversation,
+    so a task whose data names no id must not pass ``None``: it would run in
+    the user's conversation session with a ``conversation`` grant."""
+    from socialagent.runtime_session import runtime_session_id
+
+    turns = _recorded_turns(scheduler, monkeypatch)
+    asyncio.run(scheduler.handle_invoke_agent({**_TASK, "schedule_id": None}, _ctx()))
+
+    [(session, payload)] = turns
+    assert session == runtime_session_id(_TASK["phone"], schedule_id="unknown")
+    assert session != runtime_session_id(_TASK["phone"])
+    assert session.startswith("scheduled-task-")
+    assert payload["socialagent"]["session_id"] == (
+        "scheduled-task-525555550100-scheduled-unknown"
+    )

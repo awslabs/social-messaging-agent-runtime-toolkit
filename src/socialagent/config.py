@@ -186,6 +186,23 @@ class GrantConfig:
         return cls(key_arn=os.environ.get("RECIPIENT_GRANT_KEY_ARN", ""))
 
 
+@dataclass(frozen=True)
+class RuntimeSessionConfig:
+    """The runtime session key's secret, the one setting runtime_session needs.
+
+    Kept apart from SocialAgentConfig for the reason GrantConfig is: the
+    webhook and a project-owned schedule handler build runtime session ids
+    without a config, and reading the variable here keeps every env read in
+    this module.
+    """
+
+    key_secret_arn: str = ""
+
+    @classmethod
+    def from_env(cls) -> RuntimeSessionConfig:
+        return cls(key_secret_arn=os.environ.get("RUNTIME_SESSION_KEY_SECRET_ARN", ""))
+
+
 # The schedules one user may hold, as the agent runtime caps them
 # (MAX_SCHEDULES_PER_USER in packages/socialagent-runtime/constants.py).
 DEFAULT_MAX_SCHEDULES_PER_USER = 10

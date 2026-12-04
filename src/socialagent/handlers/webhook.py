@@ -35,6 +35,7 @@ from socialagent.providers.utils import (
     interactive_reply_prompt,
     reaction_prompt,
 )
+from socialagent.runtime_session import RuntimeSessionKeyError, runtime_session_id
 from socialagent.types import InboundMessage, MessageType, OutboundMessage, StatusUpdate
 from socialagent.utils.phone import (
     actor_id_for_phone,
@@ -313,16 +314,18 @@ async def _call_runtime(
 ) -> tuple[str, list[dict]]:
     """Invoke AgentCore Runtime and return (response_text, outbound_messages).
 
-    ``phone`` derives the per-user session id, so a coalesced flush and an
-    immediate message for the same user share one runtime session. The wait
+    ``phone`` derives the user's runtime session id
+    (``runtime_session.runtime_session_id``), so a coalesced flush and an
+    immediate message for the same user share one runtime session. The
+    payload's ``session_id`` is the Memory session, a different id. The wait
     fits the Lambda ``context``'s remaining time, and only a call that ran no
     turn is made again (see ``runtime_call.call_runtime``).
     """
-    session_id = session_id_for_phone(phone)
+    runtime_session = runtime_session_id(phone)
     return await call_runtime(
         lambda read_timeout: _invoke_runtime(
             config.agent_runtime_arn,
-            session_id,
+            runtime_session,
             payload,
             config.region,
             read_timeout,
@@ -392,6 +395,12 @@ async def _invoke_and_respond(
         logger.warning("AgentCore did not answer in time for %s", mask_phone(phone))
         outbound = []
         response_text = errors["timeout"]
+    except RuntimeSessionKeyError:
+        # The turn never reached AgentCore: the line points on-call at the
+        # key's secret, and the traceback says why it could not be read.
+        logger.exception("Runtime session key unavailable for %s", mask_phone(phone))
+        outbound = []
+        response_text = errors["generic"]
     except Exception as exc:
         err = str(exc)
         outbound = []
@@ -399,9 +408,9 @@ async def _invoke_and_respond(
             logger.warning("AgentCore throttled for %s", mask_phone(phone))
             response_text = errors["throttle"]
         elif "ValidationException" in err:
-            # The error can quote the session id, which carries the number. Mask
-            # before cutting: a cut first can leave part of a number too short
-            # to be masked.
+            # The error can quote what the request carried, and the payload
+            # holds the number. Mask before cutting: a cut first can leave part
+            # of a number too short to be masked.
             logger.warning(
                 "AgentCore validation error for %s: %s",
                 mask_phone(phone),

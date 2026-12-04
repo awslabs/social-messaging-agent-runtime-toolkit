@@ -111,6 +111,9 @@ variables {
   s3_key_prefix           = "acme"
   recipient_grant_key_arn = "arn:aws:kms:us-east-1:123456789012:key/11111111-2222-3333-4444-555555555555"
   phone_number_id         = "arn:aws:social-messaging:us-east-1:123456789012:phone-number-id/0123456789abcdef"
+
+  # modules/iam and modules/lambdas: the secret with the runtime session key
+  runtime_session_key_secret_arn = "arn:aws:secretsmanager:us-east-1:123456789012:secret:dev-acme-runtime-session-key-AbCdEf" # pragma: allowlist secret
 }
 
 run "webhook_dlq_exact" {

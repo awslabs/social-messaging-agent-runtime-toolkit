@@ -11,6 +11,7 @@ from socialagent import SocialAgentApp, SocialAgentConfig
 from socialagent.handlers.common import gap_seconds
 from socialagent.handlers.event import EventContext
 from socialagent.handlers.runtime_call import call_runtime, invoke_runtime
+from socialagent.runtime_session import runtime_session_id
 from socialagent.utils.phone import mask_phone
 
 logger = logging.getLogger(__name__)
@@ -125,7 +126,12 @@ async def handle_invoke_agent(data: dict, ctx: EventContext) -> None:
 
     region = os.environ.get("AWS_REGION", "us-east-1")
     digits = phone.lstrip("+")
-    schedule_id = data.get("schedule_id", "unknown")
+    # Not a default: a null id would reach runtime_session_id as None, which
+    # names the user's conversation session, not a task's.
+    schedule_id = data.get("schedule_id") or "unknown"
+    # The task's AgentCore Memory session, where its history is kept. The
+    # runtime session below holds no number: AgentCore records its id on
+    # every span.
     session_id = f"scheduled-task-{digits}-scheduled-{schedule_id}"
     actor_id = digits
     memory_id = os.environ.get("MEMORY_ID", "")
@@ -148,6 +154,9 @@ async def handle_invoke_agent(data: dict, ctx: EventContext) -> None:
         },
     }
     try:
+        # Inside the try: a Lambda that cannot read the key sends the fallback
+        # text.
+        runtime_session = runtime_session_id(phone, schedule_id=schedule_id)
         # A scheduled turn runs its tools and sends, so botocore never retries
         # the call, the wait ends inside this Lambda's timeout, and only a call
         # that AgentCore throttled or that never connected, which ran no turn,
@@ -155,7 +164,7 @@ async def handle_invoke_agent(data: dict, ctx: EventContext) -> None:
         # a burst can be throttled.
         result = await call_runtime(
             lambda read_timeout: invoke_runtime(
-                runtime_arn, session_id, payload, region, read_timeout
+                runtime_arn, runtime_session, payload, region, read_timeout
             ),
             getattr(ctx, "lambda_context", None),
             mask_phone(phone),

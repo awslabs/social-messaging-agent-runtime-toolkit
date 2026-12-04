@@ -800,6 +800,26 @@ def test_the_runtime_log_group_masks_the_number_wherever_the_runtime_writes_it()
         assert DIGITS[-7:] not in masked, f"{case}: {masked}"
 
 
+def test_the_runtime_session_id_reads_whole_in_every_log():
+    """The runtime session id holds no number (#216), so neither the runtime
+    log group's identifiers nor either layer's mask_phone cut it: an operator
+    finds it in the runtime's sessionId field and in the Lambdas' log lines,
+    and copies it into stop-runtime-session."""
+    from socialagent.runtime_session import runtime_session_id
+
+    schedule_id = runtime_scheduler._auto_schedule_id(
+        PHONE, "invoke_agent", {"prompt": "summarise my day"}, "cron(0 8 * * ? *)"
+    )
+    for session in (
+        runtime_session_id(PHONE),
+        runtime_session_id(PHONE, schedule_id=schedule_id),
+    ):
+        record = json.dumps({"sessionId": session, "session.id": session})
+        assert _masked_by_the_runtime_log_group(record) == record
+        assert mask_phone(session) == session
+        assert runtime_mask_phone(session) == session
+
+
 @pytest.mark.parametrize(
     "number",
     [
