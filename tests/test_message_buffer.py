@@ -143,6 +143,54 @@ async def test_store_append_and_collect_dynamodb() -> None:
 
 
 @pytest.mark.asyncio
+async def test_flush_skips_generation_superseded_by_a_completed_write() -> None:
+    table = MagicMock()
+    item = {"seq": 1, "message_id": "m1", "text": "hi", "ts": 100.0}
+    table.query.return_value = {"Items": [{"data": json.dumps(item)}]}
+
+    def get_item(**kwargs):
+        # The previous generation can still be visible to an eventual read.
+        return {"Item": {"latest_seq": 2 if kwargs.get("ConsistentRead") else 1}}
+
+    table.get_item.side_effect = get_item
+    with patch("socialagent.buffer.store.boto3.resource") as resource:
+        resource.return_value.Table.return_value = table
+        buffer = MessageBuffer(_config(state_table="dev-socialagent-state"))
+        decision = await buffer.should_flush(PHONE, scheduled_seq=1, now=105.0)
+
+    assert not decision.should_flush
+    assert decision.reason == "superseded"
+
+
+@pytest.mark.asyncio
+async def test_flush_reads_previously_committed_messages_on_each_page() -> None:
+    table = MagicMock()
+    first = {"seq": 1, "message_id": "m1", "text": "hi", "ts": 100.0}
+    second = {"seq": 2, "message_id": "m2", "text": "there", "ts": 102.0}
+    next_key = {"pk": f"buf#{PHONE}", "sk": f"msg#{1:020d}#m1"}
+
+    def query(**kwargs):
+        if not kwargs.get("ConsistentRead"):
+            return {"Items": []}
+        if kwargs.get("ExclusiveStartKey") == next_key:
+            return {"Items": [{"data": json.dumps(second)}]}
+        return {
+            "Items": [{"data": json.dumps(first)}],
+            "LastEvaluatedKey": next_key,
+        }
+
+    table.query.side_effect = query
+    table.get_item.return_value = {"Item": {"latest_seq": 2}}
+    with patch("socialagent.buffer.store.boto3.resource") as resource:
+        resource.return_value.Table.return_value = table
+        buffer = MessageBuffer(_config(state_table="dev-socialagent-state"))
+        decision = await buffer.should_flush(PHONE, scheduled_seq=2, now=107.0)
+
+    assert decision.should_flush
+    assert decision.messages == [first, second]
+
+
+@pytest.mark.asyncio
 async def test_store_clear_batch_deletes_dynamodb() -> None:
     table = MagicMock()
     table.query.return_value = {"Items": [{"sk": "meta"}, {"sk": "msg#0001#m1"}]}

@@ -160,7 +160,9 @@ class BufferStore:
             return int(store.get(f"{_pk(phone)}#{_META_SK}", {}).get("latest_seq", 0))
 
         def _read() -> int:
-            resp = table.get_item(Key={"pk": _pk(phone), "sk": _META_SK})
+            resp = table.get_item(
+                Key={"pk": _pk(phone), "sk": _META_SK}, ConsistentRead=True
+            )
             item = resp.get("Item")
             return int(item["latest_seq"]) if item and "latest_seq" in item else 0
 
@@ -229,6 +231,7 @@ class BufferStore:
                 "KeyConditionExpression": (
                     Key("pk").eq(_pk(phone)) & Key("sk").begins_with(_MSG_SK_PREFIX)
                 ),
+                "ConsistentRead": True,
             }
             while True:
                 resp = table.query(**kwargs)
