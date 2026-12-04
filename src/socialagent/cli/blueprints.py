@@ -41,7 +41,7 @@ def _read_description(name: str) -> str:
     agents_md = BLUEPRINTS_DIR / name / "AGENTS.md"
     if not agents_md.is_file():
         return "No description available"
-    for line in agents_md.read_text().splitlines():
+    for line in agents_md.read_text(encoding="utf-8").splitlines():
         stripped = line.strip()
         if stripped and not stripped.startswith("#"):
             return stripped

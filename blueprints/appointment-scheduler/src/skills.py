@@ -38,14 +38,14 @@ def load_skill(name: str) -> str:
     if path is None or not path.is_file():
         available = ", ".join(p.stem for p in sorted(_SKILLS_DIR.glob("*.md")))
         return f"Skill '{name}' not found. Available: {available or 'none'}"
-    return path.read_text()
+    return path.read_text(encoding="utf-8")
 
 
 def available_skills_block() -> str:
     """Return a formatted '## Available Skills' section from skill frontmatter."""
     lines = ["## Available Skills"]
     for path in sorted(_SKILLS_DIR.glob("*.md")):
-        text = path.read_text()
+        text = path.read_text(encoding="utf-8")
         if text.startswith("---"):
             _, fm, *_ = text.split("---", 2)
             meta = yaml.safe_load(fm) or {}
