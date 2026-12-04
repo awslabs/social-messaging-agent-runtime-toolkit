@@ -62,6 +62,10 @@ if TYPE_CHECKING:
     from bedrock_agentcore.memory import MemoryClient
 
     from . import attachments
+    from . import config as config
+    from . import notify as notify
+    from . import scheduler as scheduler
+    from . import state as state
     from .notify import outbound_context as socialagent_notify_context
     from .notify import record_turn
 
