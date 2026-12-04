@@ -101,6 +101,32 @@ def test_variables_count_mismatch_is_an_error():
     assert any("'variables' lists 1" in e for e in errors)
 
 
+@pytest.mark.parametrize("position", [None, "first", "01", True, 1.5])
+def test_variable_position_must_match_the_renderer_key(position):
+    template = copy.deepcopy(GOOD)
+    template["variables"][0]["position"] = position
+
+    errors = _messages(validate_template(template), "error")
+
+    assert any("'variables' positions do not match" in error for error in errors)
+
+
+def test_string_variable_position_matching_placeholder_is_valid():
+    template = copy.deepcopy(GOOD)
+    template["variables"][0]["position"] = "1"
+
+    assert validate_template(template) == []
+
+
+def test_variable_entry_must_be_a_mapping():
+    template = copy.deepcopy(GOOD)
+    template["variables"][0] = "property"
+
+    errors = _messages(validate_template(template), "error")
+
+    assert "'variables' must be a list of mappings" in errors
+
+
 def test_missing_example_is_an_error():
     t = copy.deepcopy(GOOD)
     del t["components"][0]["example"]

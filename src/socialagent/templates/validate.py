@@ -110,8 +110,8 @@ def validate_template(
     if len(text) > _BODY_MAX:
         err(f"BODY is {len(text)} characters; Meta allows {_BODY_MAX}")
 
-    positions = [int(p) for p in _PLACEHOLDER_RE.findall(text)]
-    distinct = sorted(set(positions))
+    placeholder_keys = set(_PLACEHOLDER_RE.findall(text))
+    distinct = sorted({int(key) for key in placeholder_keys})
     n = len(distinct)
     if distinct and distinct != list(range(1, n + 1)):
         err(
@@ -125,11 +125,15 @@ def validate_template(
 
     # The registry renders from `variables` (top level, else on the BODY), so a
     # count mismatch makes every send of this template raise.
-    variables = tmpl.get("variables") or body.get("variables") or []
-    if n and len(variables) != n:
+    variables = tmpl.get("variables") or body.get("variables", [])
+    if not isinstance(variables, list) or any(
+        not isinstance(variable, dict) for variable in variables
+    ):
+        err("'variables' must be a list of mappings")
+    elif n and len(variables) != n:
         err(f"BODY has {n} placeholder(s) but 'variables' lists {len(variables)}")
-    elif variables and sorted(int(v.get("position", 0)) for v in variables) != (
-        distinct
+    elif sorted(str(variable.get("position")) for variable in variables) != sorted(
+        placeholder_keys
     ):
         err("'variables' positions do not match the BODY placeholders")
 
