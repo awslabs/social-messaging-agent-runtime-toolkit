@@ -171,14 +171,11 @@ def check_notice(
 
     ``expression`` is what :func:`validate_expression` returned, ``timezone``
     has passed :func:`validate_timezone` or is ``None``, and ``now`` is an aware
-    UTC time. A naive ``at()`` is read as EventBridge reads it: in UTC without a
-    zone (the runtime sends an aware ``at`` that way), otherwise in the zone
-    with ``fold=0``, as the blueprint's ``_task_too_soon`` reads it. So a
-    repeated local time is its first occurrence, which is stricter than the
-    second EventBridge runs, and a time in a spring-forward gap takes the offset
-    before the change, as java.time does. A zone that cannot be read is
-    refused: read as UTC, a naive time in Pacific/Kiritimati would be 14 hours
-    off.
+    UTC time. Without a zone a naive ``at()`` is UTC (the runtime sends an
+    aware ``at`` that way). With a zone, use the earlier UTC instant of the two
+    fold readings for both repeated times and spring-forward gaps, just like
+    the blueprint's ``_task_too_soon``. A zone that cannot be read is refused:
+    read as UTC, a naive time in Pacific/Kiritimati would be 14 hours off.
     """
     if operation not in AGENT_TURN_OPERATIONS:
         return None
@@ -190,7 +187,8 @@ def check_notice(
         naive = datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%S")
         zone = ZoneInfo(timezone) if timezone else UTC
         # Inside the try: year 9999 west of UTC has no UTC instant.
-        fires = naive.replace(tzinfo=zone).astimezone(UTC)
+        local = naive.replace(tzinfo=zone, fold=0)
+        fires = min(local.astimezone(UTC), local.replace(fold=1).astimezone(UTC))
     except (ValueError, ZoneInfoNotFoundError, OSError, OverflowError) as exc:
         raise ValueError(f"cannot tell when {expression!r} fires") from exc
     if fires - now < notice - NOTICE_ALLOWANCE:
