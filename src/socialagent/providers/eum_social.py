@@ -18,7 +18,7 @@ import threading
 import time
 import urllib.parse
 import urllib.request
-from typing import NoReturn
+from typing import NoReturn, cast
 
 import boto3
 from botocore.config import Config
@@ -70,6 +70,10 @@ _REFUSED_TEMPLATE_TTL_SECONDS = 60.0
 # At most this many refusals are kept. An agent can queue a template by any
 # name, and each name the WABA does not list is a refusal of its own.
 _REFUSED_TEMPLATE_MAX_ENTRIES = 256
+
+# Marks a template the WABA's listing does not contain, as distinct from None,
+# which stands for a listed template that comes without a status.
+_NOT_LISTED = object()
 
 # The approval lookup runs before a send, often with little of the Lambda's
 # time left (the webhook's reply follows a long agent turn), so it gets two
@@ -131,7 +135,7 @@ class EUMSocialProvider(MessageProvider):
         # The time.monotonic() until which the template is refused without a
         # lookup, and the status that refused it. Insertion order is expiry
         # order, as every refusal is kept as long.
-        self._refused_until: dict[tuple[str, str], tuple[float, str]] = {}
+        self._refused_until: dict[tuple[str, str], tuple[float, str | None]] = {}
         self._refused_lock = threading.Lock()
 
     # ── Inbound ───────────────────────────────────────────────────────────────
@@ -499,23 +503,23 @@ class EUMSocialProvider(MessageProvider):
         refused = self._refused_until.get(key)
         if refused and refused[0] > now:
             self._refuse(full_name, language, refused[1])
-        status: str | None = None
+        status: str | None | object = _NOT_LISTED
         try:
             if not self._waba_id:
                 self._waba_id = self._lookup_client.get_linked_whatsapp_business_account_phone_number(
                     id=self._phone_number_id
                 )["linkedWhatsAppBusinessAccountId"]
             kwargs: dict = {"id": self._waba_id, "maxResults": 100}
-            while status is None:
+            while status is _NOT_LISTED:
                 resp = self._lookup_client.list_whatsapp_message_templates(**kwargs)
                 status = next(
                     (
-                        t.get("templateStatus", "")
+                        t.get("templateStatus") or None
                         for t in resp.get("templates", [])
                         if t.get("templateName") == full_name
                         and t.get("templateLanguage") == language
                     ),
-                    None,
+                    _NOT_LISTED,
                 )
                 if not resp.get("nextToken"):
                     break
@@ -530,11 +534,14 @@ class EUMSocialProvider(MessageProvider):
             )
             return
         if status != "APPROVED":
-            self._remember_refusal(key, status or "")
-            self._refuse(full_name, language, status or "")
+            # "" for a template the WABA does not list, None for one it lists
+            # without a status.
+            refused_status = "" if status is _NOT_LISTED else cast("str | None", status)
+            self._remember_refusal(key, refused_status)
+            self._refuse(full_name, language, refused_status)
         self._approved_until[key] = time.monotonic() + _APPROVED_TEMPLATE_TTL_SECONDS
 
-    def _remember_refusal(self, key: tuple[str, str], status: str) -> None:
+    def _remember_refusal(self, key: tuple[str, str], status: str | None) -> None:
         """Refuse *key* without a lookup for ``_REFUSED_TEMPLATE_TTL_SECONDS``,
         keeping at most ``_REFUSED_TEMPLATE_MAX_ENTRIES`` refusals."""
         now = time.monotonic()
@@ -551,7 +558,7 @@ class EUMSocialProvider(MessageProvider):
             refused[key] = (now + _REFUSED_TEMPLATE_TTL_SECONDS, status)
 
     @staticmethod
-    def _refuse(full_name: str, language: str, status: str) -> NoReturn:
+    def _refuse(full_name: str, language: str, status: str | None) -> NoReturn:
         error = TemplateNotApprovedError(full_name, language, status)
         # Every caller sees the refusal in the log, including one that falls
         # back without logging it.

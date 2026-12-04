@@ -116,6 +116,35 @@ def test_a_template_the_waba_does_not_list_is_refused() -> None:
     assert sent == []
 
 
+def test_a_template_listed_without_a_status_is_refused_as_such() -> None:
+    """The API marks every field of a listed template optional. A template that
+    comes without ``templateStatus`` is on the WABA, so the refusal must not say
+    it is missing (#240)."""
+    listed = _template("dev_pa_reminder_clean", "APPROVED")
+    del listed["templateStatus"]
+    p, sent = _provider(listed)
+    with pytest.raises(
+        TemplateNotApprovedError,
+        match=r"on the WhatsApp Business Account with no status, not APPROVED",
+    ) as caught:
+        _send(p)
+    assert "is not on the WhatsApp Business Account" not in str(caught.value)
+    assert caught.value.status is None
+    assert sent == []
+
+
+def test_a_template_listed_without_a_status_is_remembered_as_refused() -> None:
+    listed = _template("dev_pa_reminder_clean", "APPROVED")
+    del listed["templateStatus"]
+    p, _ = _provider(listed)
+    with pytest.raises(TemplateNotApprovedError):
+        _send(p)
+    with pytest.raises(TemplateNotApprovedError) as caught:
+        _send(p)
+    assert caught.value.status is None
+    assert p._client.list_whatsapp_message_templates.call_count == 1
+
+
 def test_approval_is_per_language() -> None:
     p, sent = _provider(_template("dev_pa_reminder_clean", "APPROVED", language="en"))
     with pytest.raises(TemplateNotApprovedError):
