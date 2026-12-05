@@ -54,3 +54,19 @@ def test_deployment_snapshots_the_passthrough_setting():
         "aws_api_gateway_integration.sns",
         "aws_api_gateway_integration.sns.passthrough_behavior",
     }, "the trigger lists the integration's attributes without passthrough_behavior"
+
+
+def test_an_existing_stack_keeps_its_passthrough_setting():
+    """Changing passthrough_behavior replaces the integration, and on a deployed
+    stack the replacement inherits the deployment's create_before_destroy: its
+    destroy deletes the integration the create just wrote. So the setting
+    applies to new stacks only, and an upgrade plans no change to it."""
+    integration = _resource(
+        EVENT_API_TF.read_text(), "aws_api_gateway_integration", "sns"
+    )
+    lifecycle = re.search(r"lifecycle\s*\{(.*?)\}", integration, re.DOTALL)
+    assert lifecycle, "the integration has no lifecycle block"
+    ignored = re.search(r"ignore_changes\s*=\s*\[(.*?)\]", lifecycle.group(1))
+    assert ignored and "passthrough_behavior" in ignored.group(1), (
+        "an upgrade would replace the live integration"
+    )

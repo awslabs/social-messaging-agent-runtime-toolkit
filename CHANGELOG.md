@@ -5,7 +5,7 @@ All notable changes to SMART, the Social Messaging Agent Runtime Toolkit, are re
 ## [Unreleased]
 
 ### Changed
-- The event API accepts only JSON bodies. A `POST /events` whose `Content-Type` is not `application/json` now gets `415 Unsupported Media Type`; a request with no `Content-Type` is read as JSON, as before. The documented `curl` example and the admin console's event trigger already send `application/json`.
+- A new stack's event API accepts only JSON bodies. A `POST /events` whose `Content-Type` is not `application/json` gets `415 Unsupported Media Type`; a request with no `Content-Type` is read as JSON, as before. A stack deployed before keeps the event API's current behavior, and upgrading changes nothing in it: changing the setting replaces the integration, and on an existing stack that replacement deletes the live integration. The documented `curl` example and the admin console's event trigger already send `application/json`.
 
 ## [2026.12.0] - 2026-12-01
 
