@@ -98,12 +98,7 @@ def handle_nuclear_reset(params, _body):
     for suffix in _lambda_suffixes(config):
         fn_name = f"{prefix}-{suffix}"
         try:
-            fn = lambda_client.get_function_configuration(FunctionName=fn_name)
-            env = fn.get("Environment", {}).get("Variables", {})
-            env["RESTART_TIMESTAMP"] = str(datetime.now(UTC))
-            lambda_client.update_function_configuration(
-                FunctionName=fn_name, Environment={"Variables": env}
-            )
+            _touch_lambda_environment(fn_name)
             results["lambdas_restarted"].append(suffix)
         except Exception:
             continue
@@ -125,6 +120,25 @@ def handle_nuclear_reset(params, _body):
     return _json(200, results)
 
 
+def _touch_lambda_environment(fn_name: str) -> None:
+    """Set RESTART_TIMESTAMP on a Lambda, keeping every other variable.
+
+    UpdateFunctionConfiguration replaces the whole environment. When Lambda cannot
+    return the variables (``Environment.Error``, e.g. a customer managed KMS key the
+    console role cannot decrypt), writing back only the timestamp would delete them,
+    so refuse and write nothing.
+    """
+    fn = lambda_client.get_function_configuration(FunctionName=fn_name)
+    environment = fn.get("Environment", {})
+    if environment.get("Error"):
+        raise RuntimeError(f"Cannot read the environment of {fn_name}")
+    env = dict(environment.get("Variables", {}))
+    env["RESTART_TIMESTAMP"] = str(datetime.now(UTC))
+    lambda_client.update_function_configuration(
+        FunctionName=fn_name, Environment={"Variables": env}
+    )
+
+
 def handle_restart_lambda(params, _body):
     """Force restart a Lambda by updating a dummy env var (triggers cold start)."""
     config = _get_registry(params["id"])
@@ -135,12 +149,7 @@ def handle_restart_lambda(params, _body):
     prefix = webhook.rsplit("-webhook", 1)[0] if webhook else params["id"]
     fn_name = f"{prefix}-{lambda_suffix}"
     try:
-        fn = lambda_client.get_function_configuration(FunctionName=fn_name)
-        env = fn.get("Environment", {}).get("Variables", {})
-        env["RESTART_TIMESTAMP"] = str(datetime.now(UTC))
-        lambda_client.update_function_configuration(
-            FunctionName=fn_name, Environment={"Variables": env}
-        )
+        _touch_lambda_environment(fn_name)
         return _json(200, {"restarted": fn_name, "timestamp": str(datetime.now(UTC))})
     except Exception:
         return _error(500, "Restart failed")
