@@ -1,7 +1,7 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""The suite does not depend on the terminal's colour settings or size (#233).
+"""The suite does not depend on the colour and size environment variables (#233).
 
 Rich reads any non-empty ``FORCE_COLOR`` as on (``0`` included, which Node reads
 as off) and ``TTY_COMPATIBLE=1`` as a terminal. The CLI console in
@@ -30,7 +30,9 @@ AFFECTED = [
     "tests/test_cli_dev.py",
     "tests/test_release_files.py",
 ]
-_TERMINAL = ("FORCE_COLOR", "TTY_COMPATIBLE", "NO_COLOR", "COLUMNS", "LINES")
+# TERM too, though conftest leaves it: under TERM=dumb Rich picks no colour
+# system, so on such a host the colour cases would pass with their pops removed.
+_TERMINAL = ("FORCE_COLOR", "TTY_COMPATIBLE", "NO_COLOR", "COLUMNS", "LINES", "TERM")
 
 
 @pytest.mark.parametrize(
