@@ -471,6 +471,7 @@ def _mask_phone_source(path: Path) -> str:
         "mask_phone",
         "_PHONE_SHAPED",
         "_DIGIT_RUN",
+        "_KEPT_ID",
         "install_log_masking",
         "_move_exception",
         "_MASKING_MARKER",
@@ -1332,3 +1333,236 @@ def test_a_malformed_exc_info_does_not_raise_at_the_call_site(plain_factory, ins
     )
     assert record.getMessage() == "for +...0100"
     assert record.exc_info is None
+
+
+# ── the five-digit cut leaves ids alone (#229) ────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "mask", [mask_phone, runtime_mask_phone], ids=["lambda", "runtime"]
+)
+@pytest.mark.parametrize(
+    "text",
+    [
+        "send message_id=9d345678-bf2a-4172-bab1-9aaf4c12ce41",
+        "request 123e4567-e89b-12d3-a456-426614174000 failed",
+        "trace 1-67891234-abc123def4567890abcdef12 done",
+        "etag a1b2c3d4e5f67890123456 ok",
+    ],
+    ids=["issue-example", "all-digit-uuid-group", "xray-trace-id", "hex-token"],
+)
+def test_the_cut_leaves_a_uuid_or_hex_token_whole(mask, text):
+    assert mask(text) == text
+
+
+@pytest.mark.parametrize(
+    "mask", [mask_phone, runtime_mask_phone], ids=["lambda", "runtime"]
+)
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        (f"recipient {PHONE} unknown", "recipient +...0100 unknown"),
+        (f"no actor {DIGITS}", "no actor ...0100"),
+        (
+            "whatsapp-session-conversation-525555550100",
+            "whatsapp-session-conversation-...0100",
+        ),
+        ("sa-dev-525555550100-reminder-ab12", "sa-dev-...0100-reminder-ab12"),
+        (
+            "arn:aws:sts::123456789012:assumed-role/x",
+            "arn:aws:sts::...9012:assumed-role/x",
+        ),
+        (f"to={DIGITS},cc={DIGITS}", "to=...0100,cc=...0100"),
+    ],
+    ids=[
+        "e164",
+        "bare-digits",
+        "session-id",
+        "schedule-id",
+        "arn-account",
+        "punctuation",
+    ],
+)
+def test_the_cut_still_masks_a_number_beside_punctuation(mask, text, expected):
+    assert mask(text) == expected
+
+
+UUID = "9d345678-bf2a-4172-bab1-9aaf4c12ce41"
+
+
+@pytest.mark.parametrize(
+    "mask", [mask_phone, runtime_mask_phone], ids=["lambda", "runtime"]
+)
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"user{DIGITS}",
+        f"{DIGITS}x123",
+        f"{PHONE}abc",
+        f"contactPhone{DIGITS}",
+        f"{DIGITS}ms",
+        repr(f"call me\n{DIGITS}"),
+        repr(f"call me\xa0{DIGITS}"),
+        f"%2B{DIGITS}",
+        f"%2B{DIGITS}5555",
+        f"{DIGITS}is invalid",
+    ],
+    ids=[
+        "letter-before",
+        "extension",
+        "e164-letter-after",
+        "camel-case-key",
+        "unit-suffix",
+        "repr-newline",
+        "repr-nbsp",
+        "url-encoded-plus",
+        "url-encoded-plus-14-digits",
+        "no-space-after",
+    ],
+)
+def test_a_number_against_a_letter_or_an_escape_is_cut(mask, text):
+    """The cut fails closed (M6 in docs/threat-model.md): ``repr``, JSON and URL
+    encoding put a letter right before a number, and an extension or a unit
+    right after it, so a run of digits that touches a letter is cut like any
+    other; only the ids ``_KEPT_ID`` names stay whole."""
+    masked = mask(text)
+    assert DIGITS not in masked, masked
+    assert "...0100" in masked or "...5555" in masked, masked
+
+
+@pytest.mark.parametrize(
+    "mask", [mask_phone, runtime_mask_phone], ids=["lambda", "runtime"]
+)
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        (
+            f"send message_id={UUID} failed for {DIGITS}",
+            f"send message_id={UUID} failed for ...0100",
+        ),
+        (f"to {DIGITS} message_id={UUID}", f"to ...0100 message_id={UUID}"),
+        (f"request_id_{UUID}", f"request_id_{UUID}"),
+        (
+            f"etag a1b2c3d4e5f67890123456 for {DIGITS}",
+            "etag a1b2c3d4e5f67890123456 for ...0100",
+        ),
+    ],
+    ids=["id-then-number", "number-then-id", "id-after-underscore", "hex-token"],
+)
+def test_an_id_is_kept_and_a_number_beside_it_is_cut(mask, text, expected):
+    """Each run is checked against the ids it lies in, not the value as a
+    whole, so one id in a line does not keep a number elsewhere in it."""
+    assert mask(text) == expected
+
+
+@_INSTALLERS
+@pytest.mark.parametrize(
+    ("msg", "args"),
+    [
+        ("Bad body %r", (f"call me\n{DIGITS}",)),
+        ("Redirect to %s", (f"https://x.test/?to=%2B{DIGITS}",)),
+        ("%sis invalid", (DIGITS,)),
+    ],
+    ids=["repr-newline", "url-encoded-plus", "glued-word"],
+)
+def test_the_record_factory_cuts_a_number_glued_to_a_letter(
+    plain_factory, install, msg, args
+):
+    """The shapes a review found logged whole under the letter rule, through
+    the factory every log line takes."""
+    install()
+    record = logging.getLogRecordFactory()(
+        "x", logging.WARNING, __file__, 1, msg, args, None
+    )
+    assert DIGITS not in record.getMessage()
+    assert "...0100" in record.getMessage()
+
+
+@pytest.mark.parametrize(
+    "mask", [mask_phone, runtime_mask_phone], ids=["lambda", "runtime"]
+)
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("%2B123456789012345", "%2B...2345"),
+        (f"ts=17648064000001{DIGITS}", "ts=...0100"),
+        ("x123456789012345deadbeef", "x...2345deadbeef"),
+        ("deadbeef123456789012345_", "deadbeef...2345_"),
+        (
+            f"tel1{DIGITS}00000000-1234-1234-1234-123456789012",
+            "tel...0000-1234-1234-1234-...9012",
+        ),
+        ("bad1111111111111111", "bad...1111"),
+        (
+            "00000000-1234-1234-1234-525555550100x",
+            "...0000-1234-1234-1234-...0100x",
+        ),
+        (
+            "x1-67891234-abc123def4567890abcdef12",
+            "x1-...1234-abc123def4567890abcdef12",
+        ),
+        (
+            "1-67891234-abc123def4567890abcdef12x",
+            "1-...1234-abc123def...7890abcdef12x",
+        ),
+        (
+            "id 52555555-0100-1234-1234-123456789012 ok",
+            "id 52555555-0100-1234-1234-123456789012 ok",
+        ),
+    ],
+    ids=[
+        "url-encoded-15-digit-number",
+        "digits-only-run-of-20-plus",
+        "hex-word-not-at-a-boundary-start",
+        "hex-word-not-at-a-boundary-end",
+        "uuid-shape-glued-to-a-number",
+        "hex-word-of-19",
+        "uuid-shape-glued-after",
+        "trace-id-glued-before",
+        "trace-id-glued-after",
+        "kept-id-starting-with-a-digit-run",
+    ],
+)
+def test_the_kept_id_rule_holds_at_its_edges(mask, text, expected):
+    """Each edge of ``_KEPT_ID`` that, moved, would keep a number whole: the
+    20-character minimum (``%2B`` and 15 digits is 17; a 19-character word),
+    the letter a hex token needs, its word boundaries, and both bounds of the
+    UUID and trace-id forms; and a kept id whose first run starts it, which an
+    off-by-one in finding the run's id would cut."""
+    assert mask(text) == expected
+
+
+@pytest.mark.parametrize(
+    "mask", [mask_phone, runtime_mask_phone], ids=["lambda", "runtime"]
+)
+@pytest.mark.parametrize(
+    "token",
+    [
+        "a1b2c3d4e5f678901234",  # pragma: allowlist secret
+        "a1b2c3d4e5f6789012345",  # pragma: allowlist secret
+    ],
+)
+def test_a_hex_token_of_20_or_21_characters_is_kept(mask, token):
+    assert mask(f"etag {token} ok") == f"etag {token} ok"
+
+
+@pytest.mark.parametrize(
+    "mask", [mask_phone, runtime_mask_phone], ids=["lambda", "runtime"]
+)
+def test_a_line_with_many_ids_and_numbers_is_masked_in_one_pass(mask):
+    """It runs on every log record: checking each number against every id made
+    a 1 MB line of message ids and timestamps take about a minute."""
+    import json
+    import time
+    import uuid
+
+    line = json.dumps(
+        [
+            {"messageId": str(uuid.uuid4()), "ts": 1764806400000 + i}
+            for i in range(10_000)
+        ]
+    )
+    started = time.monotonic()
+    masked = mask(line)
+    assert time.monotonic() - started < 2
+    assert "1764806400000" not in masked

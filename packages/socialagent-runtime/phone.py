@@ -5,6 +5,7 @@
 Phone number normalization and ID derivation for socialagent-runtime.
 """
 
+import bisect
 import logging
 import re
 import traceback
@@ -51,6 +52,16 @@ def session_id_for_phone(phone: str) -> str:
 _PHONE_SHAPED = re.compile(r"\+?[\d\s().-]*")
 # A run of 5+ digits: a phone number inside an id built from one.
 _DIGIT_RUN = re.compile(r"\d{5,}")
+# Ids a run is left whole inside, so they still match: a UUID, an X-Ray trace id,
+# and a hex token of 20 or more characters with a letter (an S3 ETag, a
+# uuid4().hex). Anything else is cut, so a number glued to a letter, or written
+# after an escape such as \n or %2B, is cut too. Twenty, not 16: %2B and 14
+# digits make a 16-character hex token.
+_KEPT_ID = re.compile(
+    r"(?<![0-9A-Za-z])[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}(?![0-9A-Za-z])"
+    r"|(?<![0-9A-Za-z])1-[0-9a-fA-F]{8}-[0-9a-fA-F]{24}(?![0-9A-Za-z])"
+    r"|\b(?=[0-9a-fA-F]*[a-fA-F])[0-9a-fA-F]{20,}\b"
+)
 
 
 def mask_phone(value: str | None) -> str:
@@ -64,7 +75,9 @@ def mask_phone(value: str | None) -> str:
 
     A value that is only a phone number, however it is formatted, keeps its
     ``+`` and its last four digits. In anything else (a session or actor id, a
-    schedule name) each run of five or more digits is cut to its last four.
+    schedule name) each run of five or more digits is cut to its last four,
+    unless it lies inside a UUID, an X-Ray trace id or a hex token of 20 or
+    more characters with a letter, so those ids still match.
     Never raises, so it is safe inside a logging call.
 
     The Lambda Control Layer (``socialagent.utils.phone``) and the Agent Runtime
@@ -80,7 +93,18 @@ def mask_phone(value: str | None) -> str:
     digits = re.sub(r"\D", "", text)
     if len(digits) >= 5 and _PHONE_SHAPED.fullmatch(text):
         return ("+" if text.startswith("+") else "") + "..." + digits[-4:]
-    return _DIGIT_RUN.sub(lambda m: "..." + m.group()[-4:], text)
+    # In order and apart, so each run needs only the last id starting before it:
+    # a line is masked in one pass however many ids and numbers it holds.
+    kept = [m.span() for m in _KEPT_ID.finditer(text)]
+    starts = [start for start, _ in kept]
+
+    def cut(m: re.Match) -> str:
+        i = bisect.bisect_right(starts, m.start()) - 1
+        if i >= 0 and m.end() <= kept[i][1]:
+            return m.group()
+        return "..." + m.group()[-4:]
+
+    return _DIGIT_RUN.sub(cut, text)
 
 
 def _move_exception(record: logging.LogRecord) -> None:
@@ -127,7 +151,8 @@ def install_log_masking() -> None:
     included, into a masked ``exc_text``, and ``exc_info`` cleared, so a
     formatter that reads the exception itself finds none; ``stack_info`` is
     masked too. This also cuts every other run of five or more digits in a log
-    line, such as an account id, to its last four.
+    line, such as an account id, to its last four, except inside the ids
+    ``mask_phone`` keeps whole.
 
     Calling it again, from either layer's copy, does nothing.
     """
