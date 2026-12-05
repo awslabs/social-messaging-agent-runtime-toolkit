@@ -483,7 +483,7 @@ def test_a_self_referencing_value_is_dropped_not_followed_forever(unpatched, spa
     assert event["exception.message"] == "for +...0100"
 
 
-# ── review notes on #260 ──────────────────────────────────────────────────────
+# ── nested values, keys and bounds ────────────────────────────────────────────
 
 
 def test_a_number_used_as_a_mapping_key_is_masked(unpatched, spans):
@@ -559,14 +559,19 @@ def _nested_tuple(depth: int):
     return value
 
 
-def test_a_value_too_large_to_mask_is_dropped_quickly(unpatched, spans):
+@pytest.mark.parametrize("shape", ["lists", "mappings"])
+def test_a_value_too_large_to_mask_is_dropped_quickly(unpatched, spans, shape):
     """Sixteen levels of ten references each stay within the depth bound but
-    hold 10**16 strings; the count of visited values stops the walk."""
+    hold 10**16 strings; the count of visited values stops the walk, through
+    mappings as through sequences."""
     import threading
 
-    wide = [PHONE] * 10
+    def level(inner):
+        return [inner] * 10 if shape == "lists" else {str(i): inner for i in range(10)}
+
+    wide = level(PHONE)
     for _ in range(15):
-        wide = [wide] * 10
+        wide = level(wide)
     _span_masking.install_span_masking()
     tracer, exporter = spans
 
@@ -632,7 +637,7 @@ def test_attributes_that_fail_on_their_first_read_are_dropped(unpatched, spans):
 def test_a_set_is_masked_into_a_tuple(unpatched, spans, value):
     """The SDK accepts a set and calls ``__str__`` on it, so its numbers went
     out whole; each item is masked and the set kept as a tuple, as a sequence
-    is (#260 review)."""
+    is."""
     _span_masking.install_span_masking()
     tracer, exporter = spans
     with tracer.start_as_current_span("tool") as span:
@@ -693,10 +698,21 @@ def test_a_number_used_as_an_attribute_name_is_masked(unpatched, spans):
 
 def test_attribute_names_that_are_not_text_or_mask_alike_are_dropped(unpatched):
     other = "+15555550100"
+    third = "+445555550100"
     masked = _span_masking._masked_attributes(
-        {(PHONE,): 1, f"a{PHONE}": 2, f"a{other}": 3, "keep": 4}
+        {(PHONE,): 1, f"a{PHONE}": 2, f"a{other}": 3, f"a{third}": 5, "keep": 4}
     )
     assert masked == {"keep": 4}
+
+
+def test_a_name_that_masks_like_an_unmaskable_one_is_dropped_too(unpatched):
+    """The first attribute's value cannot be masked, so it is dropped; the
+    second masks to the same name and goes with it, as the docstring says."""
+    other = "+15555550100"
+    masked = _span_masking._masked_attributes(
+        {f"a{PHONE}": memoryview(b"x"), f"a{other}": "sent", "keep": 1}
+    )
+    assert masked == {"keep": 1}
 
 
 def test_nested_keys_that_the_sdk_would_store_as_one_drop_the_value(unpatched):

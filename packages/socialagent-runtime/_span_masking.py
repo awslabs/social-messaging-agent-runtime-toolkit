@@ -11,8 +11,12 @@ calls both itself. The agent runs under ADOT (``opentelemetry-instrument``),
 and with Transaction Search every span goes to CloudWatch Logs, where no data
 protection policy applies. The record factory in ``phone.py`` sees only
 ``logging``, so the text is masked here, on the SDK's ``Span``, before the
-span ends: whichever framework or instrumentation records it, and whichever
-tracer provider ADOT installs.
+span ends, whichever tracer provider ADOT installs: the exception text and the
+caller's attributes ``record_exception`` writes, the ``set_status``
+description, and the attributes of an ``exception`` event added with
+``add_event``, whichever framework or instrumentation makes those calls. Other
+events and span attributes are left as they are, so an error's text another
+library writes there is not masked.
 """
 
 from __future__ import annotations
@@ -40,7 +44,7 @@ _MASKING_MARKER = "_socialagent_masks_phone_numbers"
 _MAX_DEPTH = 16
 _MAX_VALUES = 10_000
 
-# Kept as they are, as on main: the SDK stores none of them as text. A phone
+# Kept as they are: the SDK stores none of them as text. A phone
 # number held as an int is one of them, and is not masked: the masking covers
 # the text an error or a caller writes.
 _PLAIN = (bool, int, float, type(None))
@@ -104,20 +108,23 @@ def _masked_attributes(attributes: Any) -> dict[str, Any]:
     if not attributes:
         return {}
     masked: dict[str, Any] = {}
+    # Every masked name seen, kept or not: a name met twice drops both
+    # attributes, whether or not the first one's value could be masked.
+    seen: set[str] = set()
     collided: set[str] = set()
     for key, value in dict(attributes).items():
         if not isinstance(key, str):
             continue  # the SDK would write the key's own text
         name = mask_phone(key)
-        if name in masked or name in collided:
-            masked.pop(name, None)
+        if name in seen:
             collided.add(name)
             continue
+        seen.add(name)
         try:
             masked[name] = _masked_value(value)
         except Exception:  # noqa: BLE001 - a value that cannot be read is dropped
             continue
-    return masked
+    return {name: value for name, value in masked.items() if name not in collided}
 
 
 def _exception_attributes(exception: BaseException) -> dict[str, str]:
