@@ -259,7 +259,11 @@ async def _handle_schedule_op(
     ):
         return _bad_request("bad_request")
     prefix = cfg.scheduler_prefix
-    name = rules.schedule_name(prefix, schedule_id)
+    try:
+        name = rules.schedule_name(prefix, schedule_id)
+    except ValueError:
+        # Too long to shorten without cutting the owner's digits.
+        return _bad_request("owner")
     if not rules.owns(name, phone, prefix):
         return _bad_request("owner")
     # The phone and id are set below from the grant and the request.

@@ -103,7 +103,19 @@ SCHEDULE_IDS = [
     f"{PREFIX}ious-{DIGITS}",
     f"daily_checkin {DIGITS}",
     f"{DIGITS}.MixedCase",
+    # Over EventBridge's 64 characters, so shortened (#248): both owner shapes,
+    # a label of several fields, one already inside the prefix, and no owner.
+    f"{DIGITS}-invoke_agent-" + "o" * 60,
+    "reminder" * 8 + f"-{DIGITS}",
+    "daily-checkin-" + "z" * 50 + f"-{DIGITS}",
+    f"{PREFIX}-{DIGITS}-" + "x" * 70,
+    "order-" + "z" * 70,
 ]
+
+# At least the longest prefix a stack has: the longest environment and a
+# project name of 35 characters, which infra-terraform/variables.tf never
+# exceeds.
+LONGEST_PREFIX = "prod-" + "p" * 35
 
 OWNER_NAMES = [
     f"{PREFIX}-{DIGITS}-reminder-abcd1234",
@@ -234,6 +246,28 @@ def test_schedule_name_without_a_prefix_is_the_runtimes(monkeypatch):
         assert rules.schedule_name("", schedule_id) == rt_sched._schedule_name(
             schedule_id
         )
+
+
+@pytest.mark.parametrize("schedule_id", SCHEDULE_IDS)
+def test_schedule_name_at_the_longest_prefix_is_the_runtimes(monkeypatch, schedule_id):
+    monkeypatch.setattr(_Config, "scheduler_prefix", LONGEST_PREFIX)
+    name = rules.schedule_name(LONGEST_PREFIX, schedule_id)
+    assert name == rt_sched._schedule_name(schedule_id)
+    assert len(name) <= 64
+
+
+@pytest.mark.parametrize(
+    "schedule_id",
+    [f"{DIGITS}-reminder", "9" * 60 + "-reminder", "reminder-" + "9" * 60],
+)
+def test_a_name_that_cannot_keep_its_owner_is_refused_on_both_sides(
+    monkeypatch, schedule_id
+):
+    # A prefix of 50 leaves no room for the owner's digits once cut to 64.
+    prefix = "p" * 50
+    monkeypatch.setattr(_Config, "scheduler_prefix", prefix)
+    assert _outcome(rules.schedule_name, prefix, schedule_id) == ("refused", None)
+    assert _outcome(rt_sched._schedule_name, schedule_id) == ("refused", None)
 
 
 @pytest.mark.parametrize("name", OWNER_NAMES)
