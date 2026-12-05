@@ -97,8 +97,7 @@ def _cmd_init(args: argparse.Namespace) -> None:
         # Every later command would refuse the file, so do not write it.
         raise CliError(
             f"the directory name {project_name!r} is not a valid project name: "
-            "use 3-27 lowercase letters, digits and hyphens, starting with a "
-            "letter. Rename the directory and run it again."
+            f"use {_schema.PROJECT_NAME_RULE}. Rename the directory and run it again."
         )
     templates = _templates_of_other_environments(project_dir, args.env)
     templates_line = (

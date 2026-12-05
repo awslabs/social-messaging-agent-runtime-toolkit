@@ -314,6 +314,12 @@ def test_cli_rules_match_terraform():
     project = tf[tf.index('variable "project_name"') :]
     terraform_pattern = re.search(r'regex\("([^"]+)"', project).group(1)
     assert _schema._PROJECT_RE.pattern == PROJECT_NAME_PATTERN == terraform_pattern
+    # The lengths every refusal states, read back out of the pattern.
+    low, high = map(int, re.search(r"\{(\d+),(\d+)\}", terraform_pattern).groups())
+    lengths = f"{low + 1}-{high + 1}"
+    terraform_message = re.search(r'error_message\s*=\s*"([^"]+)"', project).group(1)
+    assert f"be {lengths} characters" in terraform_message
+    assert _schema.PROJECT_NAME_RULE.startswith(f"{lengths} ")
     block = tf[tf.index('variable "environment"') :]
     envs = re.findall(
         r'"([a-z]+)"', re.search(r"contains\(\[([^\]]+)\]", block).group(1)

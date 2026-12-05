@@ -14,6 +14,7 @@ import sys
 from pathlib import Path
 
 from socialagent.cli._errors import CliError
+from socialagent.cli._schema import PROJECT_NAME_RULE
 from socialagent.cli.runtime_cmd import vendor_runtime
 from socialagent.cli.blueprints import (
     list_blueprints,
@@ -77,8 +78,8 @@ def cmd_init(args: argparse.Namespace) -> None:
 
     if not _PROJECT_NAME_RE.fullmatch(args.name):
         print(
-            f"ERROR: '{args.name}' is not a valid project name: use 3-27 lowercase "
-            "letters, digits and hyphens, starting with a letter (e.g. my-bot). "
+            f"ERROR: '{args.name}' is not a valid project name: use "
+            f"{PROJECT_NAME_RULE} (e.g. my-bot). "
             "The name prefixes every AWS resource the stack creates.",
             file=sys.stderr,
         )
