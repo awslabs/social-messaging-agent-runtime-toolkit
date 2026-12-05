@@ -1535,7 +1535,13 @@ def test_the_kept_id_rule_holds_at_its_edges(mask, text, expected):
 @pytest.mark.parametrize(
     "mask", [mask_phone, runtime_mask_phone], ids=["lambda", "runtime"]
 )
-@pytest.mark.parametrize("token", ["a1b2c3d4e5f678901234", "a1b2c3d4e5f6789012345"])
+@pytest.mark.parametrize(
+    "token",
+    [
+        "a1b2c3d4e5f678901234",  # pragma: allowlist secret
+        "a1b2c3d4e5f6789012345",  # pragma: allowlist secret
+    ],
+)
 def test_a_hex_token_of_20_or_21_characters_is_kept(mask, token):
     assert mask(f"etag {token} ok") == f"etag {token} ok"
 
