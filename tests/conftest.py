@@ -21,7 +21,8 @@ os.environ.setdefault("NOTIFICATION_LAMBDA_ARN", "__socialagent_dev__")
 # late. With either set, escape codes land between wrapped words in captured CLI
 # output (#233). COLUMNS and LINES set its size the same way, and a narrow
 # terminal wraps a phrase the tests look for. Cleared here so the suite does not
-# depend on the terminal; pass pytest --color=yes for coloured pytest output.
+# depend on the terminal's environment variables (with pytest -s the console
+# still sees the terminal itself); pass pytest --color=yes for coloured output.
 for _terminal in ("FORCE_COLOR", "TTY_COMPATIBLE", "COLUMNS", "LINES"):
     os.environ.pop(_terminal, None)
 
