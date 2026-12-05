@@ -280,6 +280,25 @@ def test_handler_returns_400_for_missing_event_type(provider, memory_writer):
     assert result["statusCode"] == 400
 
 
+@pytest.mark.parametrize(
+    "message",
+    ['{"event_type":"unregistered","data":{}}', '{"event_type":'],
+    ids=["unknown-event-type", "malformed-json"],
+)
+def test_handler_refuses_bad_sns_message_before_routing(
+    provider, memory_writer, caplog, message
+):
+    """A bad message forwarded by the event API is refused at the SNS consumer."""
+    on_order = AsyncMock()
+    handler = make_event_handler(provider, memory_writer, {"order_created": on_order})
+
+    result = handler({"Records": [{"Sns": {"Message": message}}]})
+
+    assert result["statusCode"] == 400
+    assert "No handler registered for event_type" in caplog.text
+    on_order.assert_not_awaited()
+
+
 def test_handler_passes_registry_to_context(provider, memory_writer, registry):
     """EventContext created by handler uses the provided registry."""
     captured_ctx = {}
