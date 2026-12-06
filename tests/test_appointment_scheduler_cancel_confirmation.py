@@ -159,6 +159,8 @@ def turn(step, booking, message_id):
          "message_type": step.get("message_type", "text"),
          "message_id": step.get("message_id", message_id),
          "language": booking.get("language", "en")}
+    if "seconds_from_question" in step:
+        s["message_timestamp"] = store[(PHONE, "cancel_pending")]["asked_at"] + step["seconds_from_question"]
     if "turn_started_at" in step:
         # the raw value, numeric or not: the tool must cope with either
         s["turn_started_at"] = step["turn_started_at"]
@@ -307,6 +309,10 @@ cases = {
     "tap_si_cancelar": sequence([ASK_ES, tap("Sí, cancelar")], ES),
     "tap_si_cancelar_decomposed": sequence([ASK_ES, tap("Si\u0301, cancelar")], ES),
     "typed_yes": sequence([ASK, "yes please"]),
+    "typed_yes_before_question": sequence([ASK, {"prompt": "yes", "seconds_from_question": -15}]),
+    "typed_yes_same_second": sequence([ASK, {"prompt": "yes", "seconds_from_question": 0}]),
+    "typed_no_before_question": sequence([ASK, {"prompt": "no", "seconds_from_question": -15}]),
+    "typed_yes_after_question": sequence([ASK, {"prompt": "yes", "seconds_from_question": 1}]),
     "typed_si": sequence([ASK_ES, "sí, cancélala"], ES),
     "yes_go_ahead": sequence([ASK, "yes go ahead"]),
     "yes_cancel_it": sequence([ASK, "Yes, cancel it."]),
@@ -1546,6 +1552,22 @@ def test_a_second_cancel_visit_call_in_the_turn_that_cancelled_asks_nothing(out)
     assert len(c["sent"]) == 1 and c["puts"] == [["cancel_pending", 30]]
     assert not c["pending_left"] and not c["booking_left"]
     assert c["cancelled"] == ["reminder-15551234567"]
+
+
+def test_delayed_typed_replies_cannot_answer_the_current_question(out):
+    for name in (
+        "typed_yes_before_question",
+        "typed_yes_same_second",
+        "typed_no_before_question",
+    ):
+        case = out[name]
+        _never_cancelled(case, name)
+        assert case["pending_left"] and case["booking_left"]
+        assert len(case["sent"]) == 1
+
+    case = out["typed_yes_after_question"]
+    assert _statuses(case) == ["confirmation_requested", "cancelled"]
+    assert case["cancelled"] == ["reminder-15551234567"]
 
 
 def test_a_typed_answer_without_a_message_id_never_answers_but_a_tap_does(out):

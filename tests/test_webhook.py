@@ -77,6 +77,7 @@ def test_build_socialagent_payload_structure() -> None:
     assert socialagent["session_id"] == session_id_for_phone("+525555550100")
     assert socialagent["message_id"] == "wamid.1"
     assert socialagent["message_type"] == "text"
+    assert socialagent["message_timestamp"] == _TS.timestamp()
 
 
 def test_build_socialagent_payload_empty_text_becomes_empty_string() -> None:

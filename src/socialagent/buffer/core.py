@@ -157,10 +157,19 @@ class MessageBuffer:
         return IngestResult(seq=seq, flush_now=False)
 
     async def ingest_text(
-        self, phone: str, message_id: str, text: str, now: float
+        self,
+        phone: str,
+        message_id: str,
+        text: str,
+        now: float,
+        *,
+        sent_at: float | None = None,
     ) -> IngestResult:
-        """Backward-compatible wrapper: buffer a text message."""
-        return await self.ingest(phone, message_id, text, now, msg_type="text")
+        """Buffer a text message and its optional provider timestamp."""
+        metadata = {"message_timestamp": sent_at} if sent_at is not None else None
+        return await self.ingest(
+            phone, message_id, text, now, msg_type="text", metadata=metadata
+        )
 
     async def should_flush(
         self, phone: str, scheduled_seq: int, now: float
