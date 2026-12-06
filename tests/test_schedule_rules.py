@@ -394,3 +394,22 @@ def test_zones_read_from_tzdata_without_system_zone_files():
     finally:
         zoneinfo.reset_tzpath()
         ZoneInfo.clear_cache()
+
+
+def test_mexico_city_summer_notice_with_packaged_zone_files():
+    # Mexico City stays on UTC-6 in summer. A stale DST rule interprets
+    # 09:20 as 14:20 UTC and rejects this one-shot as already in the past.
+    zoneinfo.reset_tzpath(to=[])
+    ZoneInfo.clear_cache()
+    try:
+        now = datetime(2027, 7, 1, 15, 0, tzinfo=UTC)
+        assert _notice(
+            "invoke_agent", "at(2027-07-01T09:20:00)", MEXICO_CITY, now=now
+        ) == ("ok", None)
+        assert (
+            _notice("invoke_agent", "at(2027-07-01T09:13:59)", MEXICO_CITY, now=now)[0]
+            == "refused"
+        )
+    finally:
+        zoneinfo.reset_tzpath()
+        ZoneInfo.clear_cache()

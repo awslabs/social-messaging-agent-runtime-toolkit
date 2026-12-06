@@ -29,7 +29,8 @@ dependencies = [
     "rich>=14.3.3",
     # The notification Lambda reads a schedule's time zone to check its notice,
     # and a Lambda image may ship no zone files: zoneinfo falls back to this.
-    "tzdata>=2026.6",
+    # 2022.6 carries Mexico City’s year-round UTC-6 rules (IANA 2022f).
+    "tzdata>=2022.6",
 ]
 
 [project.urls]
