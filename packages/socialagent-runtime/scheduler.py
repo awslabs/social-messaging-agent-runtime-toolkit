@@ -3,8 +3,9 @@
 
 """
 Scheduling helpers for agents running inside AgentCore Runtime.
-Auto-discovers NOTIFICATION_LAMBDA_ARN, SCHEDULER_ROLE_ARN, and SCHEDULER_PREFIX
-from environment variables (set by Terraform).
+Auto-discovers NOTIFICATION_LAMBDA_ARN, SCHEDULER_LAMBDA_ARN and SCHEDULER_PREFIX
+from environment variables (set by Terraform). Schedules are created by the
+notification Lambda's ``schedule`` op; this module only reads and deletes them.
 Dev mode (NOTIFICATION_LAMBDA_ARN=__socialagent_dev__): a one-shot runs its handler at once; a recurring schedule is registered, listed and cancelled in memory and never fires.
 """
 
@@ -25,23 +26,19 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 logger = logging.getLogger(__name__)
 
 try:
+    from . import notify as _notify
     from .config import config, DEV_MODE_VALUE
     from .constants import (
-        SCHEDULER_ACTION_AFTER_COMPLETION,
-        SCHEDULER_FLEXIBLE_WINDOW,
         MAX_SCHEDULES_PER_USER,
         NOTIFICATION_SCHEDULE_OPERATIONS,
-        SCHEDULED_TIME_ATTRIBUTE,
     )
     from .phone import mask_phone
 except ImportError:
+    import notify as _notify  # type: ignore[no-redef]
     from config import config, DEV_MODE_VALUE  # type: ignore[no-redef]
     from constants import (
-        SCHEDULER_ACTION_AFTER_COMPLETION,
-        SCHEDULER_FLEXIBLE_WINDOW,
         MAX_SCHEDULES_PER_USER,
         NOTIFICATION_SCHEDULE_OPERATIONS,
-        SCHEDULED_TIME_ATTRIBUTE,
     )  # type: ignore[no-redef]
     from phone import mask_phone  # type: ignore[no-redef]
 
@@ -240,6 +237,13 @@ class SchedulerUnavailableError(ValueError):
 
     The same error the Lambda side's ``EventContext.schedule`` raises (this
     package cannot import it).
+    """
+
+
+class ScheduleRefused(ValueError):
+    """The notification Lambda refused to create the schedule.
+
+    The message names the Lambda's reason, never the turn's grant.
     """
 
 
@@ -460,41 +464,45 @@ def _count_user_schedules(phone: str) -> int:
     return count
 
 
-def _create_schedule(
-    name: str,
-    expression: str,
-    target_arn: str,
-    role_arn: str,
-    input_payload: dict,
-    *,
-    recurring: bool = False,
-    timezone: str | None = None,
-) -> None:
-    """Create or update (upsert) an EventBridge schedule synchronously.
+def _send_schedule_op(request: dict) -> str:
+    """Ask the notification Lambda to create the schedule; return its id.
 
-    ``timezone`` is the IANA zone ``expression`` is written in; without it
-    EventBridge reads the expression as UTC.
+    The Lambda checks the request again against the turn's grant and builds
+    the schedule itself, so the runtime role needs no schedule writes.
     """
-    client = _scheduler_client()
-    kwargs = {
-        "Name": name,
-        "ScheduleExpression": expression,
-        "FlexibleTimeWindow": {"Mode": SCHEDULER_FLEXIBLE_WINDOW},
-        "Target": {
-            "Arn": target_arn,
-            "RoleArn": role_arn,
-            "Input": json.dumps(input_payload),
-        },
-        "ActionAfterCompletion": "NONE"
-        if recurring
-        else SCHEDULER_ACTION_AFTER_COMPLETION,
-    }
-    if timezone:
-        kwargs["ScheduleExpressionTimezone"] = timezone
+    resp = _notify._invoke_notification(
+        {"operation": "schedule", "data": request}, "RequestResponse"
+    )
+    raw = resp.get("Payload")
+    raw_bytes = raw.read() if raw is not None else b""
+    if resp.get("FunctionError"):
+        # The payload is the Lambda's traceback; only its kind is passed on.
+        raise ScheduleRefused(
+            f"schedule refused: notification Lambda error ({resp['FunctionError']})"
+        )
     try:
-        client.create_schedule(**kwargs)
-    except client.exceptions.ConflictException:
-        client.update_schedule(**kwargs)
+        answer = json.loads(raw_bytes)
+    except (json.JSONDecodeError, ValueError):
+        answer = None
+    if not isinstance(answer, dict):
+        raise ScheduleRefused("schedule refused: unreadable Lambda answer")
+    status = answer.get("statusCode")
+    schedule_id = answer.get("schedule_id")
+    if status == 200 and isinstance(schedule_id, str) and schedule_id:
+        return schedule_id
+    error = answer.get("error")
+    if status == 400 and error == "limit":
+        raise ScheduleLimitExceeded(
+            f"Schedule limit reached ({answer.get('max', _MAX_SCHEDULES)} active "
+            "schedules per user). Cancel existing schedules before creating new ones."
+        )
+    if status == 400 and error == "not_schedulable":
+        raise SchedulerUnavailableError(
+            f"cannot schedule {request['operation']!r}: the stack's notification "
+            "Lambda has no scheduler Lambda configured; redeploy the stack."
+        )
+    reason = error or answer.get("body") or status
+    raise ScheduleRefused(f"schedule refused by the notification Lambda: {reason}")
 
 
 # Held from a schedule() call's count of the user's schedules through its
@@ -504,21 +512,12 @@ def _create_schedule(
 # loop of its own (asyncio.run in a thread), and an asyncio.Lock belongs to
 # one loop. It covers one process: a user's conversation turns share one
 # AgentCore session. A scheduled task runs in a session of its own, which the
-# lock does not reach.
+# lock does not reach. The Lambda counts again under a short lease of its own,
+# which would answer a turn's parallel calls `busy` without this one.
 _CAP_LOCK = threading.Lock()
 
 
-def _create_within_cap(
-    phone: str,
-    name: str,
-    expression: str,
-    target_arn: str,
-    role_arn: str,
-    input_payload: dict,
-    *,
-    recurring: bool,
-    timezone: str | None,
-) -> None:
+def _create_within_cap(phone: str, name: str, request: dict) -> str:
     """Check the per-user cap and create the schedule as one step.
 
     Raises :class:`ScheduleLimitExceeded` when ``phone`` holds
@@ -529,24 +528,16 @@ def _create_within_cap(
         if _count_user_schedules(phone) >= _MAX_SCHEDULES and not _schedule_exists(
             name
         ):
-            # Only block when this would be a NEW schedule. create_schedule
-            # upserts by name, so rescheduling an existing one at the cap
-            # creates nothing. Blocking it would also stop a user at the cap
-            # from moving a reminder, e.g. the appointment blueprint's reused
+            # Only block when this would be a NEW schedule. A create upserts by
+            # name, so rescheduling an existing one at the cap creates
+            # nothing. Blocking it would also stop a user at the cap from
+            # moving a reminder, e.g. the appointment blueprint's reused
             # `reminder-{digits}`.
             raise ScheduleLimitExceeded(
                 f"Schedule limit reached ({_MAX_SCHEDULES} active schedules per user). "
                 f"Cancel existing schedules before creating new ones."
             )
-        _create_schedule(
-            name,
-            expression,
-            target_arn,
-            role_arn,
-            input_payload,
-            recurring=recurring,
-            timezone=timezone,
-        )
+        return _send_schedule_op(request)
 
 
 async def schedule(
@@ -560,10 +551,12 @@ async def schedule(
     cron: str | None = None,
     timezone: str | None = None,
 ) -> str:
-    """Schedule a future or recurring operation via EventBridge Scheduler.
+    """Schedule a future or recurring operation via the notification Lambda.
 
     One-shot (default): auto-deletes after firing. Use ``delay_minutes``, ``at``, or
-    neither (fires immediately) for timing.
+    neither (fires immediately) for timing. An operation that starts an agent turn,
+    such as ``invoke_agent``, needs 15 minutes' notice: the notification Lambda
+    refuses one due sooner, raised here as :class:`ScheduleRefused`.
 
     Recurring: pass ``cron`` (EventBridge cron expression, e.g. ``"cron(0 14 * * ? *)"``).
     The schedule persists until explicitly cancelled via :func:`cancel`. A cron
@@ -604,11 +597,15 @@ async def schedule(
         SchedulerUnavailableError: The stack has no scheduler Lambda
             (``SCHEDULER_LAMBDA_ARN`` is empty) and ``operation`` is not one of
             the notification Lambda's sends (``send_message``,
-            ``send_template``, ``send_text``). Nothing is created.
-        ScheduleLimitExceeded: Outside dev mode, the user already holds
-            ``SOCIALAGENT_MAX_SCHEDULES_PER_USER`` schedules and this would be
-            a new one, or their schedules could not be listed to count them.
-            Nothing is created.
+            ``send_template``, ``send_text``), or the notification Lambda
+            has none configured. Nothing is created.
+        ScheduleLimitExceeded: ``phone`` is at the per-user cap, counted
+            here or by the notification Lambda, or the runtime could not
+            list the user's schedules to count them.
+        ScheduleRefused: The notification Lambda refused the request or
+            failed, among them ``cap_unavailable`` (it could not count or
+            take the user's cap lease) and ``busy`` (another request holds
+            the lease); the message names its reason.
     """
     _validate_operation(operation)
     # In dev mode too, where `socialagent dev` sets SCHEDULER_LAMBDA_ARN from
@@ -657,7 +654,6 @@ async def schedule(
             "cap can attribute it"
         )
 
-    lambda_arn = config.scheduler_lambda_arn
     if config.is_dev_mode:
         mode = (
             f"cron={cron}" if cron else f"at={at}" if at else f"delay={delay_minutes}m"
@@ -829,28 +825,18 @@ async def schedule(
                 await _notify_send_text(_phone, text, immediate=True)
         return schedule_id
 
-    role_arn = config.scheduler_role_arn
-    input_payload = {
-        "source": "socialagent",
+    request = {
+        "phone": phone,
         "operation": operation,
-        "data": {**data, "phone": phone},
+        "data": data,
         "schedule_id": schedule_id,
-        # EventBridge fills in when this firing was due, the same on every
-        # delivery of it, so the Lambda it targets runs a firing at most once.
-        "scheduled_time": SCHEDULED_TIME_ATTRIBUTE,
+        "expression": expression,
     }
-    await asyncio.to_thread(
-        _create_within_cap,
-        phone,
-        _schedule_name(schedule_id),
-        expression,
-        lambda_arn,
-        role_arn,
-        input_payload,
-        recurring=cron is not None,
-        timezone=expression_tz,
+    if expression_tz:
+        request["timezone"] = expression_tz
+    return await asyncio.to_thread(
+        _create_within_cap, phone, _schedule_name(schedule_id), request
     )
-    return schedule_id
 
 
 async def cancel(schedule_id: str, phone: str = "") -> None:
