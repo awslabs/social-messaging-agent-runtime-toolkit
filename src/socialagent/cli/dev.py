@@ -21,6 +21,7 @@ import json
 import os
 import re
 import sys
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from types import ModuleType
@@ -264,7 +265,14 @@ def _inject_dev_messages_into_session(phone: str) -> None:
         pass
 
 
-def _render_outbound(outbound: list[dict], phone: str) -> list[str] | None:
+@dataclass(frozen=True)
+class _ReplyOption:
+    title: str
+    kind: MessageType
+    reply_id: str | None = None
+
+
+def _render_outbound(outbound: list[dict], phone: str) -> list[_ReplyOption] | None:
     """Render queued outbound messages from socialagent_notify_context.
 
     Matches the webhook drain: every queued message goes to ``phone``, the
@@ -273,7 +281,7 @@ def _render_outbound(outbound: list[dict], phone: str) -> list[str] | None:
 
     Returns button options from the last interactive message, if any.
     """
-    buttons: list[str] | None = None
+    buttons: list[_ReplyOption] | None = None
     for msg in outbound:
         op = msg.get("operation")
         requested = msg.get("phone")
@@ -300,38 +308,34 @@ def _render_outbound(outbound: list[dict], phone: str) -> list[str] | None:
     return buttons
 
 
-# Whether the options last rendered were reply buttons or list rows, so a
-# numbered selection is tagged the way the webhook tags a real reply. Options
-# parsed from bullet points in the agent's text count as buttons.
-_last_options_kind: dict[str, str] = {"kind": "button"}
-
-
-def _render_message_dict(raw: dict, phone: str) -> list[str] | None:
+def _render_message_dict(raw: dict, phone: str) -> list[_ReplyOption] | None:
     """Render a single outbound message dict. Returns button options if interactive."""
     interactive = raw.get("payload", {}).get("interactive", {})
     itype = interactive.get("type", "")
     if itype == "button":
         body = interactive.get("body", {}).get("text", "")
         btns = [
-            b["reply"]["title"]
+            _ReplyOption(
+                b["reply"]["title"], MessageType.BUTTON_REPLY, b["reply"].get("id")
+            )
             for b in interactive.get("action", {}).get("buttons", [])
         ]
         console.print(Text(f"→ {phone}: {body}", style="yellow"))
         for i, b in enumerate(btns, 1):
-            console.print(f"  [cyan][{i}][/cyan] {b}")
-        _last_options_kind["kind"] = "button"
+            console.print(f"  [cyan][{i}][/cyan] {b.title}")
         return btns
     elif itype == "list":
         body = interactive.get("body", {}).get("text", "")
         console.print(Text(f"→ {phone}: {body}", style="yellow"))
-        rows: list[str] = []
+        rows: list[_ReplyOption] = []
         for section in interactive.get("action", {}).get("sections", []):
             console.print(f"  [dim]{section.get('title', '')}[/dim]")
             for row in section.get("rows", []):
                 desc = f" — {row['description']}" if row.get("description") else ""
                 console.print(f"    • {row['title']}{desc}")
-                rows.append(row["title"])
-        _last_options_kind["kind"] = "list"
+                rows.append(
+                    _ReplyOption(row["title"], MessageType.LIST_REPLY, row.get("id"))
+                )
         return rows
     else:
         msg_type = raw.get("type", "")
@@ -343,14 +347,14 @@ def _render_message_dict(raw: dict, phone: str) -> list[str] | None:
         return None
 
 
-def _drain_inbox(phone: str) -> list[str] | None:
+def _drain_inbox(phone: str) -> list[_ReplyOption] | None:
     """Render messages destined for this phone from the shared dev inbox file.
 
     Returns the options of the last interactive message, if any, as
     ``_render_outbound`` does: the dev scheduler delivers a one-shot schedule
     through the inbox, so its buttons must be pickable by number too.
     """
-    options: list[str] | None = None
+    options: list[_ReplyOption] | None = None
     try:
         import socialagent_runtime.notify as _notify  # noqa: PLC0415
         import socialagent_runtime as _socialagent_runtime  # noqa: PLC0415
@@ -504,10 +508,12 @@ def _load_handler_file(fpath: Path, target: dict) -> None:
         console.print(f"[yellow]Warning: could not load {fpath.name}: {exc}[/yellow]")
 
 
-def _build_payload(text: str, phone: str, msg_type: str = "text") -> dict:
+def _build_payload(
+    text: str, phone: str, msg_type: str = "text", *, reply_id: str | None = None
+) -> dict:
     """Build a simulated SMART invocation payload."""
     digits = "".join(c for c in phone if c.isdigit())
-    return {
+    payload = {
         "prompt": text,
         "phone": phone,
         "socialagent": {
@@ -520,6 +526,9 @@ def _build_payload(text: str, phone: str, msg_type: str = "text") -> dict:
             "region": "us-east-1",
         },
     }
+    if isinstance(reply_id, str) and reply_id:
+        payload["socialagent"]["reply_id"] = reply_id
+    return payload
 
 
 def _extract_buttons(response: str) -> list[str] | None:
@@ -563,7 +572,7 @@ async def _run_loop(entrypoint, phone: str, handlers_dir: str) -> None:
         "[dim]/reset — clear the conversation, local dev state and inbox[/dim]"
     )
 
-    pending_buttons: list[str] | None = None
+    pending_buttons: list[_ReplyOption] | None = None
 
     while True:
         try:
@@ -686,19 +695,18 @@ async def _run_loop(entrypoint, phone: str, handlers_dir: str) -> None:
         # Button selection: sent to the agent tagged exactly as the webhook
         # tags a real click, e.g. "[Button reply: Comedia]".
         msg_type = "text"
+        reply_id = None
         if pending_buttons and user_input.strip().isdigit():
             idx = int(user_input.strip()) - 1
             if 0 <= idx < len(pending_buttons):
                 choice = pending_buttons[idx]
-                if _last_options_kind["kind"] == "list":
-                    kind, msg_type = MessageType.LIST_REPLY, "list_reply"
-                else:
-                    kind, msg_type = MessageType.BUTTON_REPLY, "button_reply"
-                user_input = reply_prompt(kind, choice)
-                console.print(f"[dim]→ selected: {choice}[/dim]")
+                msg_type = choice.kind.value
+                reply_id = choice.reply_id
+                user_input = reply_prompt(choice.kind, choice.title)
+                console.print(f"[dim]→ selected: {choice.title}[/dim]")
             pending_buttons = None
 
-        payload = _build_payload(user_input, phone, msg_type)
+        payload = _build_payload(user_input, phone, msg_type, reply_id=reply_id)
 
         # Per-turn: create a fresh callback + token buffer
         callback, token_buffer = _make_rich_callback()
@@ -730,20 +738,16 @@ async def _run_loop(entrypoint, phone: str, handlers_dir: str) -> None:
 
         # Render queued outbound messages (interactive attachments) FIRST, then
         # the agent's text response: the webhook's delivery order.
-        outbound_buttons: list[str] | None = None
+        outbound_buttons = None
         if isinstance(result, dict):
             outbound_buttons = _render_outbound(
                 result.get("outbound_messages", []), phone
             )
 
-        if response.strip():
-            _render_response(response)
-
-        # Button selection priority: rich message buttons > text bullets
-        pending_buttons = outbound_buttons or None
-        if not pending_buttons:
-            _last_options_kind["kind"] = "button"
-            pending_buttons = _extract_buttons(response) or None
+        bullets = _render_response(response) if response.strip() else None
+        pending_buttons = outbound_buttons or [
+            _ReplyOption(title, MessageType.BUTTON_REPLY) for title in bullets or []
+        ]
 
         # Shown last, so an interactive message from the inbox (e.g. a
         # one-shot schedule the dev scheduler ran this turn) wins.

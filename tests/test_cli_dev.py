@@ -62,6 +62,55 @@ def test_build_payload_button_reply_type():
     assert payload["socialagent"]["message_type"] == "button_reply"
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["button", "list", "bullets"])
+async def test_repl_sends_the_selected_reply_id(monkeypatch, tmp_path, kind):
+    from unittest.mock import Mock
+
+    import socialagent.cli.dev as dev
+
+    picked_id = "second-choice"
+    buttons = [
+        {"id": "first-choice", "title": "First"},
+        {"id": picked_id, "title": "Second"},
+    ]
+    if kind == "button":
+        action = {"buttons": [{"reply": button} for button in buttons]}
+    else:
+        action = {"sections": [{"title": "Choices", "rows": buttons}]}
+    card = {
+        "type": "interactive",
+        "payload": {"interactive": {"type": kind, "action": action}},
+    }
+    initial = (
+        {"result": "- First\n- Second"}
+        if kind == "bullets"
+        else {
+            "result": "",
+            "outbound_messages": [{"operation": "send_message", "message": card}],
+        }
+    )
+    entrypoint = Mock(side_effect=[initial, {"result": "ok"}])
+    monkeypatch.setattr(dev.Prompt, "ask", Mock(side_effect=["hello", "2", "/quit"]))
+    monkeypatch.setattr(dev, "_patch_strands", lambda callback: None)
+    monkeypatch.setattr(dev, "_drain_inbox", lambda phone: None)
+
+    await dev._run_loop(entrypoint, "+15555550100", str(tmp_path))
+
+    payload = entrypoint.call_args_list[1].args[0]
+    if kind == "list":
+        assert payload["prompt"] == "[List reply: Second]"
+        assert payload["socialagent"]["message_type"] == "list_reply"
+    else:
+        assert payload["prompt"] == "[Button reply: Second]"
+        assert payload["socialagent"]["message_type"] == "button_reply"
+    assert "reply_to" not in payload["socialagent"]
+    if kind == "bullets":
+        assert "reply_id" not in payload["socialagent"]
+    else:
+        assert payload["socialagent"]["reply_id"] == picked_id
+
+
 # ── _extract_buttons ───────────────────────────────────────────────────────────
 
 
@@ -315,8 +364,7 @@ def test_drain_inbox_returns_the_options_of_an_interactive_message(
     monkeypatch.setattr(notify_mod, "_DEV_INBOX_PATH", tmp_path / "inbox.json")
     rec = Console(record=True, width=200)
     monkeypatch.setattr(dev, "console", rec)
-    monkeypatch.setitem(dev._last_options_kind, "kind", "list")
-    buttons = [{"reply": {"title": t}} for t in ("Yes", "No")]
+    buttons = [{"reply": {"title": t, "id": t.lower()}} for t in ("Yes", "No")]
     card = {
         "type": "interactive",
         "payload": {
@@ -334,8 +382,13 @@ def test_drain_inbox_returns_the_options_of_an_interactive_message(
         {"type": "text", "phone": "+5215500000000", "text": "after"}
     )
 
-    assert dev._drain_inbox("+5215500000000") == ["Yes", "No"]
-    assert dev._last_options_kind["kind"] == "button"
+    options = dev._drain_inbox("+5215500000000")
+    assert [
+        (option.title, option.kind.value, option.reply_id) for option in options
+    ] == [
+        ("Yes", "button_reply", "yes"),
+        ("No", "button_reply", "no"),
+    ]
     out = rec.export_text()
     assert "Confirm the visit?" in out and "→ +5215500000000: after" in out
     assert notify_mod._dev_inbox_read_all() == []
