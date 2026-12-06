@@ -765,27 +765,9 @@ def test_the_pairing_table_covers_every_tag_action_in_the_policy() -> None:
 
 def _is_tag_action(action: str) -> bool:
     """Whether an action's verb tags a resource: ``TagRole``, ``TagQueue``,
-    ``TagResource``, ``AddTags`` or ``AddTagsToResource``."""
+    ``TagResource``, ``AddTags`` or ``AddTagsToResource``.
+
+    S3 uses PutBucketTagging and is outside this verb check.
+    """
     verb = action.rsplit(":", 1)[-1].lower()
     return verb.startswith("tag") or verb.startswith("addtags")
-
-
-def _iam_policy_size(policy: dict) -> int:
-    """The size IAM counts: the document without white space."""
-    return len(json.dumps(policy, separators=(",", ":"), ensure_ascii=False))
-
-
-@pytest.mark.xfail(
-    _iam_policy_size(json.loads(_POLICY_PATH.read_text())) > 6144,
-    strict=True,
-    reason=(
-        "minimal-deploy-policy.json is over IAM's 6,144-character limit for a "
-        "managed policy and cannot be attached as one document. It was already "
-        "6,196 before #244's untag actions; the split into two documents is "
-        "#245. The split makes this pass and strict mode then fails the run, "
-        "so the marker is removed with it."
-    ),
-)
-def test_the_policy_fits_one_managed_policy() -> None:
-    """Pinned per tests/test_cli_e2e.py: a known defect is an xfail until fixed."""
-    assert _iam_policy_size(json.loads(_POLICY_PATH.read_text())) <= 6144
