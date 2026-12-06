@@ -209,6 +209,29 @@ def test_a_failed_send_keeps_the_record_so_lambdas_retry_sends_nothing(table, pr
     with pytest.raises(ValueError, match="bad template"):
         _deliver(handler, _scheduled("send_template"))
     assert _deliver(handler, _scheduled("send_template"))["body"] == "duplicate"
+
+
+def test_a_refused_scheduled_send_is_returned_and_a_redelivery_sends_nothing(
+    table, provider, caplog
+):
+    """A refused template is final, unlike a failure, so it is returned as a
+    handled 400 and Lambda does not retry it. The record is written first, as
+    for any firing, so a redelivery of the same one still sends nothing."""
+    from socialagent.providers import TemplateNotApprovedError
+
+    provider.send_template = AsyncMock(
+        side_effect=TemplateNotApprovedError("reminder_clean", "es_MX", "PENDING")
+    )
+    handler = _handler(provider, SocialAgentState(_config(TABLE)))
+    event = _scheduled("send_template")
+    with caplog.at_level(logging.INFO, logger=LOGGER):
+        result = _deliver(handler, event)
+    assert result["statusCode"] == 400
+    assert "reminder_clean" in result["body"]
+    assert provider.send_template.await_count == 1
+    assert "not retried" in caplog.text
+    assert _deliver(handler, event)["body"] == "duplicate"
+    assert _sends(provider) == 1
     assert provider.send_template.await_count == 1
     assert len(_items(table)) == 1
 
