@@ -3806,6 +3806,9 @@ def test_admin_console_passes_the_runtime_role_only_to_agentcore():
     tf = _code((ADMIN_API / "main.tf").read_text())
     _gate, statement = _statement(tf, "PassRoleForRuntime")
     assert _assigned(statement, "Action") == '["iam:PassRole"]'
+    assert _assigned(statement, "Resource") == (
+        f'"arn:aws:iam::{_THIS_ACCOUNT}:role/*-agentcore-runtime"'
+    )
     assert re.sub(r"\s+", " ", _assigned(statement, "Condition")) == (
         '{ StringEquals = { "iam:PassedToService" = '
         '"bedrock-agentcore.amazonaws.com" } }'
