@@ -50,6 +50,10 @@ _REQUIRED_CLIENT_OPERATIONS: dict[str, tuple[str, ...]] = {
         "delete_item",
         "query",
     ),
+    "kms": (
+        "encrypt",
+        "decrypt",
+    ),
     "s3": (
         "head_bucket",
         "put_object",
@@ -73,6 +77,18 @@ _REQUIRED_CLIENT_OPERATIONS: dict[str, tuple[str, ...]] = {
 }
 
 _REQUIRED_RESOURCES = {"dynamodb"}
+
+
+@pytest.fixture(autouse=True)
+def _isolate_aws_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Keep boto3 client construction independent of the host's AWS config."""
+    monkeypatch.setenv("AWS_CONFIG_FILE", str(tmp_path / "absent"))
+    monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", str(tmp_path / "absent"))
+    monkeypatch.setattr("boto3.DEFAULT_SESSION", None)
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "testing")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "testing")
+    monkeypatch.setenv("AWS_EC2_METADATA_DISABLED", "true")
+    monkeypatch.delenv("AWS_PROFILE", raising=False)
 
 
 def _sdk_boto3_services() -> tuple[set[str], set[str]]:
