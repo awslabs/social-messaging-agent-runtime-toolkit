@@ -49,7 +49,7 @@ Recipe `tool.py` files run agent-side and may import only from `socialagent_runt
 ```
 ├── src/socialagent/                    # Lambda Control Layer (pip-installed from the repo into a Lambda layer, not PyPI)
 │   ├── handlers/                # webhook, notification, scheduler_event, event handlers + common, runtime_call
-│   ├── buffer/                  # Inbound message debounce buffer (SQS-delayed flush, text-only v1)
+│   ├── buffer/                  # Inbound message debounce buffer (SQS-delayed flush for text and photos)
 │   ├── providers/eum_social.py  # WhatsApp API via EUM Social (only socialmessaging caller)
 │   ├── memory/writer.py         # AgentCore Memory writer
 │   ├── scheduler/               # EventBridge Scheduler integration
@@ -335,7 +335,7 @@ Templates defined in `templates.yaml`, synced via `socialagent templates sync`. 
 | `docs/admin-console.md` | Admin console pages, Stack Detail tabs, deployment, Cognito setup |
 | `docs/getting-started.md` | Scaffold, configure, deploy |
 | `docs/configuration.md` | All config options and env vars |
-| `docs/message-buffering.md` | Inbound debounce: SQS-delayed flush, generation token, config, text-only v1 limits + v2 path |
+| `docs/message-buffering.md` | Inbound debounce: SQS-delayed flush, generation token, config, and buffered photo attachments |
 | `docs/notifications.md` | Notification patterns, memory write rules, who agent code can send to, the 24-hour window |
 | `docs/events-scheduling.md` | External triggers and scheduled messages |
 | `docs/agent-integration.md` | Strands, custom agents, hooks |

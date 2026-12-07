@@ -19,6 +19,7 @@ All AWS calls are mocked — fully offline.
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -31,7 +32,7 @@ from socialagent.handlers.webhook import (
     _synth_flush_message,
     make_webhook_handler,
 )
-from socialagent.types import MessageType
+from socialagent.types import InboundMessage, MediaContent, MessageType
 
 
 def _config(**kwargs) -> SocialAgentConfig:
@@ -150,13 +151,94 @@ def test_text_that_cannot_be_buffered_gets_the_generic_error(failing: str) -> No
     )
 
 
+@pytest.mark.parametrize("stage_second", [True, False])
+def test_two_photos_and_text_flush_in_one_turn(stage_second: bool) -> None:
+    phone = "+525555550100"
+    timestamp = datetime(2026, 11, 17, tzinfo=UTC)
+    photos = [
+        InboundMessage(
+            id=f"wamid.{i}",
+            sender=phone,
+            timestamp=timestamp,
+            type=MessageType.IMAGE,
+            media=MediaContent(
+                id=f"photo-{i}", mime_type="image/jpeg", caption=caption
+            ),
+            raw={"image": {"id": f"photo-{i}"}},
+        )
+        for i, caption in enumerate(("first receipt", "second receipt"), start=1)
+    ]
+    text = InboundMessage(
+        "wamid.text", phone, timestamp, MessageType.TEXT, text="Compare these"
+    )
+    cfg = _config(
+        message_buffering_enabled=True,
+        inbound_attachments_enabled=True,
+        _state_table_name="t",
+    )
+    provider = _provider()
+    provider.parse_webhook.side_effect = [photos[0], text, photos[1]]
+    fake = _fake_buffer(enabled=True)
+    stored = []
+
+    async def store(phone, message_id, body, now, msg_type="text", metadata=None):
+        stored.append(
+            {
+                "message_id": message_id,
+                "text": body,
+                "type": msg_type,
+                "metadata": metadata,
+                "ts": now,
+            }
+        )
+        return IngestResult(seq=len(stored), flush_now=False)
+
+    fake.ingest_text = AsyncMock(side_effect=store)
+    fake.ingest = AsyncMock(side_effect=store)
+    fake.should_flush.side_effect = [
+        FlushDecision(False, "superseded", []),
+        FlushDecision(True, "window_elapsed", stored),
+    ]
+    descriptors = [{"key": "image-1"}, {"key": "image-2"} if stage_second else None]
+
+    with (
+        patch("socialagent.handlers.webhook.MessageBuffer", return_value=fake),
+        patch("socialagent.handlers.webhook.send_flush", new=AsyncMock()),
+        patch(
+            "socialagent.handlers.webhook.stage_attachment",
+            new=AsyncMock(side_effect=descriptors),
+        ) as stage,
+        patch(
+            "socialagent.handlers.webhook._invoke_runtime", return_value=("ok", [])
+        ) as invoke,
+    ):
+        handler = make_webhook_handler(cfg, provider)
+        for _ in range(3):
+            assert handler({})["body"] == "buffered"
+        stage.assert_not_awaited()
+        invoke.assert_not_called()
+
+        assert handler(_sqs_event(phone, 1))["body"] == "ok"
+        invoke.assert_not_called()
+        assert handler(_sqs_event(phone, 3))["body"] == "ok"
+
+    invoke.assert_called_once()
+    payload = invoke.call_args.args[2]
+    assert payload["prompt"] == (
+        "[User sent a image: first receipt]\nCompare these\n[User sent a image: second receipt]"
+    )
+    assert payload["attachments"] == [item for item in descriptors if item is not None]
+    assert [call.args[0] for call in stage.await_args_list] == photos
+    fake.clear_flushed.assert_awaited_once_with(phone, stored)
+
+
 # ── non-text inbound bypasses the buffer even when enabled ─────────────────────
 
 
-def test_non_text_inbound_bypasses_buffer() -> None:
+def test_document_inbound_bypasses_buffer() -> None:
     cfg = _config(message_buffering_enabled=True, _state_table_name="t")
     image_msg = MagicMock(
-        id="wamid.img", sender="+525555550100", type=MessageType.IMAGE, text=None
+        id="wamid.doc", sender="+525555550100", type=MessageType.DOCUMENT, text=None
     )
     provider = _provider(parsed=image_msg)
     fake = _fake_buffer(enabled=True)
@@ -182,9 +264,17 @@ def test_non_text_inbound_bypasses_buffer() -> None:
 # ── buffering OFF → immediate path ─────────────────────────────────────────────
 
 
-def test_buffering_disabled_invokes_immediately() -> None:
+@pytest.mark.parametrize("message_type", [MessageType.TEXT, MessageType.IMAGE])
+def test_buffering_disabled_invokes_immediately(message_type: MessageType) -> None:
     cfg = _config(message_buffering_enabled=False)
-    provider = _provider()
+    message = InboundMessage(
+        "wamid.1",
+        "+525555550100",
+        datetime(2026, 11, 17, tzinfo=UTC),
+        message_type,
+        text="hola" if message_type == MessageType.TEXT else None,
+    )
+    provider = _provider(parsed=message)
     fake = _fake_buffer(enabled=False)
 
     with (

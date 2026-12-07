@@ -153,7 +153,7 @@ A default deployment creates three of them — webhook, notification, event — 
 
 Buffering needs the DynamoDB state table, and both are off by default. Set `enable_state_table = true` as well as `message_buffering_enabled = true`, or the buffer has nowhere to write.
 
-When `message_buffering_enabled = true`, the webhook gains a **second event source**: an SQS queue used as a debounce timer. Inbound text messages are buffered (in the DynamoDB state table) and an SQS-delayed flush is scheduled instead of invoking the agent per message; the flush — delivered back to the webhook after the debounce window — coalesces the burst into a single invocation. A generation token ensures only the last message's flush runs. The buffer logic lives in `src/socialagent/buffer/` and runs entirely in the webhook (control layer), never in the runtime. See [Message Buffering](message-buffering.md) for the full design.
+When `message_buffering_enabled = true`, the webhook gains a **second event source**: an SQS queue used as a debounce timer. Inbound text and photo metadata are buffered (in the DynamoDB state table) and an SQS-delayed flush is scheduled instead of invoking the agent per message; the flush — delivered back to the webhook after the debounce window — coalesces the burst into a single invocation. A generation token ensures only the last message's flush runs. The buffer logic lives in `src/socialagent/buffer/` and runs entirely in the webhook (control layer), never in the runtime. See [Message Buffering](message-buffering.md) for the full design.
 
 ---
 

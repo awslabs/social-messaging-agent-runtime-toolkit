@@ -11,8 +11,7 @@ separate reply. **Message buffering** coalesces a burst into a single agent
 invocation once the user stops sending for a short window, so the agent reads
 the whole thought and replies once.
 
-It is **opt-in**, **deterministic** (timer-only — no LLM), and **text-only**
-(see [Limitations](#limitations)).
+It is **opt-in** and **deterministic** (timer-only — no LLM). Text and photos share the same debounce window.
 
 ---
 
@@ -26,7 +25,7 @@ side.
 INBOUND (per message, synchronous):
   EUM → SNS → webhook Lambda
                  ├─ parse; send typing
-                 ├─ buffering ON & message is text?
+                 ├─ buffering ON & message is text or a photo?
                  │     ├─ ingest → DynamoDB  (atomic seq, append)
                  │     ├─ enqueue delayed flush → SQS (DelaySeconds = window, body = {phone, seq})
                  │     └─ return  ← NO agent call yet
@@ -110,19 +109,16 @@ environment variables directly.
 
 ## Limitations
 
-- **Text only.** Only `text` messages are buffered. Media, interactive
-  replies, and location messages bypass the buffer and are processed
-  immediately. If a user interleaves media mid-burst, the pending text still
-  flushes on its own timer, so they may receive two replies.
+- **Text and photos.** Video, documents, voice notes, interactive replies, and other message types bypass the buffer and are processed immediately. These messages can still produce a separate response alongside a pending buffered turn.
 - **Disabled in dev mode** — `socialagent dev` never buffers.
-- **A text that cannot be buffered gets the generic error.** If storing it in DynamoDB or scheduling its flush on SQS fails (after botocore's own retries), the webhook sends the configured `generic` error message so the user can send it again. Lambda does not retry the SNS event, so without that message the text would go unanswered. A text stored before its flush failed to schedule goes out with the user's next message.
+- **A message that cannot be buffered gets the generic error.** If storing it in DynamoDB or scheduling its flush on SQS fails (after botocore's own retries), the webhook sends the configured `generic` error message so the user can send it again. A message stored before its flush failed to schedule can go out with the user's next buffered message.
 - **One response per burst** — the agent sees the combined prompt and replies
   once.
 - **A burst that continues while the agent is replying gets a second reply to its start.** A flush removes the messages it read from the buffer only after the agent's turn and the reply, so when a follow-up's window ends while that turn is still running (a turn can take longer than the default 5-second window), the follow-up's flush reads the earlier messages again, and the agent answers them a second time together with the follow-up. Any side effect of the first turn can then run twice. A follow-up tracks the fix.
 
 ### Media messages
 
-Only text messages are buffered; the webhook passes media, location and interactive replies straight to the agent. The buffer engine itself is media-aware: `MessageBuffer.ingest()` accepts a `msg_type` and `metadata`, and `combine_prompt()` renders placeholders for image, audio, location, button and document messages. Buffering media would take two webhook changes and none in the engine: route media types into `buffer.ingest(...)`, and move media prompt resolution (S3 download, transcription) into the flush path.
+The webhook buffers the photo's metadata, including the caption and media ID. It resolves each photo's prompt at flush time, including the `on_media` hook if present. With inbound attachments enabled, it stages each supported photo and adds the resulting attachment descriptors to the same invocation in arrival order. A photo that cannot be staged still contributes its text description. The `before_invoke` and `after_invoke` hooks receive the combined turn once.
 
 ---
 
