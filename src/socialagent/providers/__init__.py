@@ -18,14 +18,19 @@ class TemplateNotApprovedError(RuntimeError):
     before the send lets the caller fall back, for example to text.
 
     ``name`` is the full template name, with the stack's prefix. ``status`` is
-    the one the WhatsApp Business Account lists, or ``""`` when it does not
-    list the template in ``language``.
+    the one the WhatsApp Business Account lists, ``""`` when it does not list
+    the template in ``language``, or ``None`` when it lists the template
+    without a status (the API marks every field of a listed template optional).
     """
 
-    def __init__(self, name: str, language: str, status: str) -> None:
-        super().__init__(
-            f"template {name} ({language}) is {status or 'not on the WhatsApp Business Account'}, not APPROVED"
-        )
+    def __init__(self, name: str, language: str, status: str | None) -> None:
+        if status is None:
+            reason = "on the WhatsApp Business Account with no status"
+        elif status == "":
+            reason = "not on the WhatsApp Business Account"
+        else:
+            reason = status
+        super().__init__(f"template {name} ({language}) is {reason}, not APPROVED")
         self.name = name
         self.language = language
         self.status = status
