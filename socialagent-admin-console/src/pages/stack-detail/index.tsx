@@ -23,6 +23,7 @@ import Popover from "@cloudscape-design/components/popover";
 import ButtonDropdown from "@cloudscape-design/components/button-dropdown";
 import { useState, useEffect, useCallback } from "react";
 import { api } from "@/api/client";
+import { StateExpiry } from "@/components/state-expiry";
 import { deleteEach, deleteFlash, deleteSchedule, deleteStateKey, errorText, problemCounts, type DeleteFlash, type DeleteOutcome } from "@/api/bulk-delete";
 import { PARTIAL_EMPTY_TEXT } from "@/api/log-read";
 import { useApi } from "@/hooks/use-api";
@@ -749,7 +750,7 @@ function StateTab({ stackId, hasStateTable }: { stackId: string; hasStateTable: 
           { id: "phone", header: "Phone", minWidth: 160, cell: (e) => <Box variant="code">{e.phone}</Box> },
           { id: "key", header: "Key", minWidth: 160, cell: (e) => <Badge color="blue">{e.key}</Badge> },
           { id: "value", header: "Value", minWidth: 250, cell: (e) => typeof e.value === "string" ? e.value : <Box variant="code">{JSON.stringify(e.value)}</Box> },
-          { id: "ttl", header: "Expires", minWidth: 180, cell: (e) => e.ttl ? new Date(e.ttl * 1000).toLocaleString() : "Never" },
+          { id: "ttl", header: "Expires", minWidth: 180, cell: (e) => <StateExpiry ttl={e.ttl} /> },
         ]}
         empty={<Box textAlign="center" color="inherit"><Box fontWeight="bold">No state entries</Box><Box>No user state has been stored yet. Users can store facts via the remember tool.</Box></Box>}
       />

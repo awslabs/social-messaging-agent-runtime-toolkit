@@ -14,6 +14,7 @@ import Alert from "@cloudscape-design/components/alert";
 import Flashbar from "@cloudscape-design/components/flashbar";
 import Modal from "@cloudscape-design/components/modal";
 import { api } from "@/api/client";
+import { StateExpiry } from "@/components/state-expiry";
 import { deleteEach, deleteFlash, deleteStateKey, type DeleteFlash } from "@/api/bulk-delete";
 import { useApi } from "@/hooks/use-api";
 import { usePermission } from "@/hooks/use-groups";
@@ -84,7 +85,7 @@ export default function StatePage({ navigate }: { navigate: (h: string) => void 
           { id: "phone", header: "Phone", minWidth: 160, cell: (e) => <Box variant="code">{e.phone}</Box> },
           { id: "key", header: "Key", minWidth: 160, cell: (e) => <Badge color="blue">{e.key}</Badge> },
           { id: "value", header: "Value", minWidth: 250, cell: (e) => typeof e.value === "string" ? e.value : <Box variant="code">{JSON.stringify(e.value)}</Box> },
-          { id: "ttl", header: "Expires", minWidth: 180, cell: (e) => e.ttl ? new Date(e.ttl * 1000).toLocaleString() : "Never" },
+          { id: "ttl", header: "Expires", minWidth: 180, cell: (e) => <StateExpiry ttl={e.ttl} /> },
         ]}
         filter={<TextFilter filteringText={filterText} filteringPlaceholder="Find by phone, key, value, or stack" onChange={({ detail }) => setFilterText(detail.filteringText)} />}
         empty={<Box textAlign="center" color="inherit"><Box fontWeight="bold">No state entries</Box><Box>No user state stored across any stack.</Box></Box>}
