@@ -87,6 +87,7 @@ You need Python 3.11 or later and [`uv`](https://docs.astral.sh/uv/getting-start
 | `license-headers` | `bash scripts/check_license_headers.sh` | anything (see [Licensing](#licensing)) |
 | `lint` | `make lint` and `make fmt-check` (`make fmt` writes the formatting for you) | Python under `src/`, `tests/` or `packages/` |
 | `test (py3.11)`, `test (py3.12)` | `make test` | anything |
+| `runtime-floors (py3.11)` | compile `pyproject.toml` with `uv pip compile pyproject.toml --resolution lowest-direct` into a throwaway Python 3.11 venv (`pytest` constrained by that list, package installed `--no-deps`), then run `pytest -c /dev/null --noconftest -p no:cacheprovider tests/test_runtime_floors.py` from it | `[project].dependencies` in `pyproject.toml`, or when `src/socialagent/` starts using a new `boto3` service or operation |
 | `packaging (pip install)` | `make test-packaging` | `pyproject.toml`, `src/socialagent/cli/_assets.py`, or anything under `blueprints/`, `recipes/` or `packages/socialagent-runtime/` |
 | `backend-test` | `make backend-test` | `socialagent-admin-console/backend/` |
 | `ui (test + build)` | `npm ci` in `socialagent-admin-console/`, then `make ui-test`, `make ui-build` and `make ui-smoke` | the admin console frontend, including that the dev server starts |
