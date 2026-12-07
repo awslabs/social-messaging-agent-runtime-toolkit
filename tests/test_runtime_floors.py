@@ -163,17 +163,18 @@ def test_runtime_modules_import_cleanly() -> None:
     assert provider._client is not None
 
 
-def test_pyproject_declares_boto3_floor_at_least_1_39_14() -> None:
+@pytest.mark.parametrize("package", ("boto3", "botocore"))
+def test_pyproject_declares_aws_sdk_floors_at_least_1_39_14(package: str) -> None:
     pyproject = tomllib.loads(
         (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
     )
     deps = pyproject["project"]["dependencies"]
-    boto3_specs = [d for d in deps if re.match(r"^boto3\b", d)]
-    assert len(boto3_specs) == 1, deps
-    match = re.search(r">=\s*(\d+)\.(\d+)\.(\d+)", boto3_specs[0])
-    assert match is not None, f"expected >= floor on boto3, got {boto3_specs[0]!r}"
+    specs = [d for d in deps if re.match(rf"^{package}\b", d)]
+    assert len(specs) == 1, deps
+    match = re.search(r">=\s*(\d+)\.(\d+)\.(\d+)", specs[0])
+    assert match is not None, f"expected >= floor on {package}, got {specs[0]!r}"
     version = tuple(int(part) for part in match.groups())
-    assert version >= (1, 39, 14), f"boto3 floor {version} is below (1, 39, 14)"
+    assert version >= (1, 39, 14), f"{package} floor {version} is below (1, 39, 14)"
 
 
 def test_ci_checks_runtime_dependencies_at_their_floors() -> None:
