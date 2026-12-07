@@ -492,7 +492,7 @@ variable "notification_email" {
 # =============================================================================
 
 variable "recipient_grant_test_minter_arns" {
-  description = "IAM role ARNs, beyond the webhook and event handler roles, that the recipient grant key's policy allows to encrypt, so scripts/e2e_test.py can mint a grant on a test stack. For an assumed role the policy matches the role ARN, not the session ARN. Leave empty outside a test stack."
+  description = "IAM role ARNs, beyond the webhook and event handler roles, that the recipient grant key's policy allows to encrypt, so scripts/e2e_test.py can mint a grant on a test stack. For an assumed role the policy matches the role ARN, not the session ARN. Leave empty outside a test stack. A prod stack refuses a non-empty list."
   type        = list(string)
   default     = []
 
