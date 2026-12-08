@@ -23,4 +23,7 @@ async def invoke(payload: dict, context: object = None) -> dict:
     return {"result": response}
 
 
-app.run()
+# AgentCore runs this file as a script (the Dockerfile's CMD, or the zip's entry
+# point); the guard lets a test import it without starting the server.
+if __name__ == "__main__":
+    app.run()
