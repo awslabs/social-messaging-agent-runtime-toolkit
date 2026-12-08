@@ -234,6 +234,17 @@ run "grant_key_test_minter_must_be_a_role_arn" {
   expect_failures = [var.recipient_grant_test_minter_arns]
 }
 
+run "grant_key_test_minter_refused_on_prod" {
+  command = plan
+
+  variables {
+    environment                      = "prod"
+    recipient_grant_test_minter_arns = ["arn:aws:iam::123456789012:role/e2e"]
+  }
+
+  expect_failures = [aws_kms_key.recipient_grant]
+}
+
 run "runtime_alias" {
   command = plan
 

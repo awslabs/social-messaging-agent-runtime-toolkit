@@ -357,6 +357,16 @@ resource "aws_kms_key" "recipient_grant" {
   tags = {
     "socialagent:purpose" = "recipient-grant"
   }
+
+  # recipient_grant_test_minter_arns is for dev and test stacks: a prod stack
+  # refuses a non-empty list. A variable validation cannot refer to
+  # var.environment before Terraform 1.9, and the root requires >= 1.7.0.
+  lifecycle {
+    precondition {
+      condition     = var.environment != "prod" || length(var.recipient_grant_test_minter_arns) == 0
+      error_message = "recipient_grant_test_minter_arns is for dev and test stacks only: a prod stack refuses a non-empty list. A listed role could mint a recipient grant for any phone number."
+    }
+  }
 }
 
 # =============================================================================
