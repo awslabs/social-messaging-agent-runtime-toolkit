@@ -6,7 +6,7 @@ All notable changes to SMART, the Social Messaging Agent Runtime Toolkit, are re
 
 ### Security
 
-- A prod stack refuses `recipient_grant_test_minter_arns`: the plan fails when `environment` is `prod` and the list is not empty. The list is for dev and test stacks only, so a listed role cannot mint a recipient grant for any phone number on prod (#287).
+- A prod stack refuses `recipient_grant_test_minter_arns`: a prod stack that lists roles today fails its next plan after upgrading, so empty `recipient_grant_test_minter_arns` (and stop running `scripts/e2e_test.py` against prod) before upgrading. The list is for dev and test stacks only, so a listed role cannot mint a recipient grant for any phone number on prod (#287).
 
 ## [2026.12.0] - 2026-12-01
 

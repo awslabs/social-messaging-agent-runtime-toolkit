@@ -233,6 +233,7 @@ run "grant_key_test_minter_must_be_a_role_arn" {
 
   expect_failures = [var.recipient_grant_test_minter_arns]
 }
+
 run "grant_key_test_minter_refused_on_prod" {
   command = plan
 
