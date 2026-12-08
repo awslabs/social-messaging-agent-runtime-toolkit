@@ -96,6 +96,33 @@ def test_config_init_creates_loadable_config(project, capsys):
     assert config["outputs"] == {}
 
 
+@pytest.mark.parametrize(
+    ("others", "expected"),
+    [
+        ({}, 4),
+        ({"dev": 3}, 3),
+        ({"dev": 4}, 4),
+        ({"dev": 3, "test": 4}, 4),
+        ({"dev": 2}, 3),
+    ],
+)
+def test_config_init_for_a_new_environment_follows_the_other_files(
+    project, others, expected
+):
+    """ADR-0013: a new file takes the project's highest version, never below
+    v3, so a project that still holds its runtime copy never gets a v4 file;
+    4 only when there are no other files."""
+    for env, version in others.items():
+        find_config(project, env).write_text(
+            f"schema_version: {version}\nproject: mybot\nenvironment: {env}\n"
+            "region: us-east-1\n",
+            encoding="utf-8",
+        )
+    cmd_config(_args("init", env="prod"), _parser())
+    written = yaml.safe_load(find_config(project, "prod").read_text(encoding="utf-8"))
+    assert written["schema_version"] == expected
+
+
 def test_config_init_preserves_commented_hints(project):
     """The template's commented error_messages block guides the next edit."""
     cmd_config(_args("init"), _parser())

@@ -189,14 +189,14 @@ def _check_inputs_are_the_stack(stack: Stack, yes: bool) -> None:
     destroyed.
     """
     version = file_schema_version(stack.cfg_path)
-    if version < _schema.SCHEMA_VERSION:
+    if version < _schema.SHAPE_VERSION:
         raise CliError(
             f"{stack.cfg_path.name} is schema v{version}; deploying needs "
-            f"v{_schema.SCHEMA_VERSION}. A pre-v{_schema.SCHEMA_VERSION} file does "
+            f"v{_schema.SHAPE_VERSION}. A pre-v{_schema.SHAPE_VERSION} file does "
             "not carry the stack's settings, so applying it would reset them to "
             "Terraform's defaults. Move the settings into the file (see "
             "docs/configuration.md), set "
-            f"`schema_version: {_schema.SCHEMA_VERSION}`, and check that "
+            f"`schema_version: {_schema.SHAPE_VERSION}`, and check that "
             "`socialagent deploy --plan` changes only what you expect."
         )
     legacy = stack.tf_dir / "envs" / f"{stack.workspace}.tfvars"

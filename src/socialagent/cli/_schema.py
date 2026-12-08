@@ -34,7 +34,14 @@ from typing import Any
 
 from socialagent.cli._errors import ENVIRONMENTS
 
-SCHEMA_VERSION = 3
+# The newest schema this CLI reads. v4 has v3's shape; it says the project
+# holds no copy of the runtime (ADR-0013), so a CLI from before it refuses the
+# file instead of deploying a project without a runtime.
+SCHEMA_VERSION = 4
+# The last version that changed the file's shape. upgrade() lifts v1 and v2
+# to it and no further: a command that saves a file keeps the version it read,
+# so only `init`, `config init --env` and the developer's own edit write 4.
+SHAPE_VERSION = 3
 
 # YAML field (dotted path) -> Terraform variable. 27 first-class fields.
 FIRST_CLASS: dict[str, str] = {
@@ -100,15 +107,18 @@ _RESERVED_ENV_PREFIX = "BEDROCK_GUARDRAIL_"
 def upgrade(config: dict[str, Any]) -> dict[str, Any]:
     """Return a v3 view of a v1/v2 file (lossless; the file is not rewritten).
 
+    A v3 or v4 file is returned as it is: a save writes back the version it
+    read, so no command but ``init`` and ``config init --env`` writes 4.
+
     v2 carried six inputs: project, region, environment, deployment_type,
     ``phone_number_id`` (top level; ``whatsapp.phone_number_id`` in v3) and
     ``error_messages`` (same shape). Everything else is outputs.
     """
     version = config.get("schema_version", 1)
-    if not isinstance(version, int) or version >= SCHEMA_VERSION:
+    if not isinstance(version, int) or version >= SHAPE_VERSION:
         return config
     upgraded = dict(config)
-    upgraded["schema_version"] = SCHEMA_VERSION
+    upgraded["schema_version"] = SHAPE_VERSION
     if "phone_number_id" in upgraded:
         phone = upgraded.pop("phone_number_id")
         if phone:

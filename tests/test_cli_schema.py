@@ -13,7 +13,7 @@ import yaml
 
 from socialagent.cli import _schema
 from socialagent.cli._errors import ConfigError
-from socialagent.cli.config_file import load
+from socialagent.cli.config_file import load, save
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 _TF_VARS = set(
@@ -62,7 +62,10 @@ def test_valid_config_has_no_errors():
         ({"project": "My_Bot"}, "project must be"),
         ({"environment": "staging"}, "environment must be dev/test/prod"),
         ({"deployment_type": "container"}, "deployment_type must be"),
-        ({"schema_version": 4}, "newer than this CLI supports"),
+        (
+            {"schema_version": _schema.SCHEMA_VERSION + 1},
+            "newer than this CLI supports",
+        ),
         ({"log_retention_days": 14}, "unknown field: log_retention_days"),
         ({"whatsapp": {"phone": "x"}}, "unknown field: whatsapp.phone"),
         ({"agent": {"model_id": "x"}}, "unknown field: agent.model_id"),
@@ -145,6 +148,59 @@ def test_upgrade_v2_moves_phone_number_id_and_keeps_the_rest():
     assert v3["outputs"] == {"memory_id": "m"}
     assert _schema.validate(v3) == []
     assert v2["phone_number_id"] == "arn:aws:x"  # input not mutated
+
+
+# ADR-0013: schema 4 means the project holds no copy of the runtime, so only
+# `init`, `config init --env` and the developer's own edit write it. A command
+# that saves a file keeps the version it read.
+
+
+@pytest.mark.parametrize("version", [1, 2])
+def test_upgrade_lifts_an_old_file_to_v3_and_no_further(version):
+    upgraded = _schema.upgrade({"schema_version": version, "project": "my-bot"})
+    assert upgraded["schema_version"] == _schema.SHAPE_VERSION == 3
+
+
+@pytest.mark.parametrize("version", [3, 4])
+def test_upgrade_leaves_a_v3_or_v4_file_as_it_is(version):
+    config = {"schema_version": version, "project": "my-bot"}
+    assert _schema.upgrade(config) is config
+
+
+def test_this_cli_reads_v4_and_refuses_anything_newer():
+    assert _schema.SCHEMA_VERSION == 4
+    base = {"project": "my-bot", "environment": "dev", "region": "us-east-1"}
+    assert not any(
+        "newer" in e for e in _schema.validate({**base, "schema_version": 4})
+    )
+    assert any("newer" in e for e in _schema.validate({**base, "schema_version": 5}))
+
+
+@pytest.mark.parametrize("version", [3, 4])
+def test_load_and_save_keep_the_version_the_file_had(tmp_path, version):
+    path = tmp_path / "socialagent.dev.yaml"
+    path.write_text(
+        f"schema_version: {version}\nproject: my-bot\nenvironment: dev\n"
+        "region: us-east-1\n",
+        encoding="utf-8",
+    )
+    save(path, load(path))
+    assert yaml.safe_load(path.read_text(encoding="utf-8"))["schema_version"] == version
+
+
+def test_a_v1_file_saved_back_becomes_v3_not_v4(tmp_path):
+    path = tmp_path / "socialagent.dev.yaml"
+    path.write_text(
+        "project: my-bot\nenvironment: dev\nregion: us-east-1\n", encoding="utf-8"
+    )
+    save(path, load(path))
+    assert yaml.safe_load(path.read_text(encoding="utf-8"))["schema_version"] == 3
+
+
+def test_save_without_a_version_never_writes_4(tmp_path):
+    path = tmp_path / "socialagent.dev.yaml"
+    save(path, {"project": "my-bot", "environment": "dev", "region": "us-east-1"})
+    assert yaml.safe_load(path.read_text(encoding="utf-8"))["schema_version"] == 3
 
 
 def test_load_reads_a_v2_file_as_v3(tmp_path):

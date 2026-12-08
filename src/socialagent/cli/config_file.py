@@ -115,7 +115,10 @@ def save(path: Path, config: dict[str, Any]) -> None:
     like ``\\xBF``; the explicit encoding keeps the file UTF-8 under any locale.
     Comments are not kept: ``yaml.dump`` writes the data only.
     """
-    config.setdefault("schema_version", _SCHEMA_VERSION)
+    # A loaded config always carries the version load() read; a config built
+    # without one gets the last shape version, never 4, which says the
+    # project was migrated (ADR-0013).
+    config.setdefault("schema_version", _schema.SHAPE_VERSION)
     path.write_text(
         yaml.dump(
             config, default_flow_style=False, sort_keys=False, allow_unicode=True

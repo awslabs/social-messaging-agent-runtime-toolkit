@@ -22,11 +22,11 @@ from socialagent.cli._tfvars import generate as generate_tfvars
 from socialagent.cli.config_file import (
     TerraformOutputError,
     check_environment,
+    file_schema_version,
     find_config,
     load,
     save,
     populate_outputs,
-    _SCHEMA_VERSION,
 )
 
 
@@ -43,6 +43,23 @@ def _from_other_environments(project_dir: Path, env: str, dotted: str) -> Any:
         if value:
             return value
     return None
+
+
+def _schema_version_for_new_environment(project_dir: Path, env: str) -> int:
+    """The ``schema_version`` a new environment's file starts at.
+
+    The highest among the project's other files, so a new file never says a
+    project that still holds its runtime copy was migrated (v4, ADR-0013), and
+    never below v3; 4 when there are none.
+    """
+    versions = [
+        file_schema_version(path)
+        for other in ("dev", "test", "prod")
+        if other != env and (path := find_config(project_dir, other)).exists()
+    ]
+    if not versions:
+        return _schema.SCHEMA_VERSION
+    return min(max(max(versions), _schema.SHAPE_VERSION), _schema.SCHEMA_VERSION)
 
 
 def _templates_of_other_environments(project_dir: Path, env: str) -> str:
@@ -95,11 +112,12 @@ def _cmd_init(args: argparse.Namespace) -> None:
         else ""
     )
     features_block = _features_block(project_dir, args.env)
+    schema_version = _schema_version_for_new_environment(project_dir, args.env)
 
     # Write with comments preserved (yaml.dump strips them)
     cfg_path.write_text(
         f"""\
-schema_version: {_SCHEMA_VERSION}
+schema_version: {schema_version}
 project: {project_name}
 environment: {args.env}
 region: us-east-1
