@@ -430,6 +430,20 @@ def test_pre_v3_file_cannot_apply_but_can_plan(checkout):
     assert "plan" in runner.verbs() and "apply" not in runner.verbs()
 
 
+def test_a_v4_file_passes_the_old_file_guard(checkout):
+    """ADR-0013: v4 has v3's shape, so the guard against files that lack the
+    stack's settings lets it apply."""
+    project, _ = checkout
+    _write(
+        project,
+        "socialagent.dev.yaml",
+        "schema_version: 4\nproject: my-bot\nenvironment: dev\nregion: us-east-1\n",
+    )
+    runner = FakeRunner()
+    _deploy.deploy(_args(), runner=runner, account=ACCOUNT)
+    assert "apply" in runner.verbs()
+
+
 def test_hand_written_tfvars_for_the_workspace_blocks_auto_approve(
     checkout, monkeypatch
 ):

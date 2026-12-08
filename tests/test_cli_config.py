@@ -25,11 +25,10 @@ import textwrap
 import pytest
 import yaml
 
-from socialagent.cli import _infra
+from socialagent.cli import _infra, _schema
 from socialagent.cli._errors import CliError
 from socialagent.cli.config_cmd import cmd_config
 from socialagent.cli.config_file import (
-    _SCHEMA_VERSION,
     TerraformOutputError,
     find_config,
     load,
@@ -92,7 +91,7 @@ def test_config_init_creates_loadable_config(project, capsys):
     config = load(cfg_path)
     assert config["project"] == "mybot"
     assert config["environment"] == "dev"
-    assert config["schema_version"] == _SCHEMA_VERSION
+    assert config["schema_version"] == _schema.SCHEMA_VERSION
     assert config["outputs"] == {}
 
 
@@ -104,6 +103,7 @@ def test_config_init_creates_loadable_config(project, capsys):
         ({"dev": 4}, 4),
         ({"dev": 3, "test": 4}, 4),
         ({"dev": 2}, 3),
+        ({"dev": 5}, 4),
     ],
 )
 def test_config_init_for_a_new_environment_follows_the_other_files(
@@ -121,6 +121,25 @@ def test_config_init_for_a_new_environment_follows_the_other_files(
     cmd_config(_args("init", env="prod"), _parser())
     written = yaml.safe_load(find_config(project, "prod").read_text(encoding="utf-8"))
     assert written["schema_version"] == expected
+
+
+def test_config_init_counts_an_unreadable_other_file_as_v3(project):
+    """A file nobody can read is no evidence the project was migrated, and
+    `config init --env` must not crash on it."""
+    find_config(project, "dev").write_text("schema_version: [4\n", encoding="utf-8")
+    find_config(project, "test").write_text(
+        "schema_version: 4\nproject: mybot\nenvironment: test\nregion: us-east-1\n",
+        encoding="utf-8",
+    )
+    cmd_config(_args("init", env="prod"), _parser())
+    written = yaml.safe_load(find_config(project, "prod").read_text(encoding="utf-8"))
+    assert written["schema_version"] == 4
+
+    find_config(project, "test").unlink()
+    find_config(project, "prod").unlink()
+    cmd_config(_args("init", env="prod"), _parser())
+    written = yaml.safe_load(find_config(project, "prod").read_text(encoding="utf-8"))
+    assert written["schema_version"] == 3
 
 
 def test_config_init_preserves_commented_hints(project):
@@ -342,7 +361,10 @@ def test_populate_outputs_raises_on_missing_terraform(tmp_path, monkeypatch):
         ({"project": ""}, "missing required field: project"),
         ({"environment": "staging"}, "environment must be dev/test/prod"),
         ({"deployment_type": "container"}, "deployment_type must be"),
-        ({"schema_version": _SCHEMA_VERSION + 1}, "newer than this CLI supports"),
+        (
+            {"schema_version": _schema.SCHEMA_VERSION + 1},
+            "newer than this CLI supports",
+        ),
         ({"outputs": {"runtime_arn": "arn:gcp:whatever"}}, "invalid ARN"),
     ],
 )
@@ -370,7 +392,7 @@ _SPANISH = "¿En qué puedo ayudarte?"
 def _spanish_config() -> dict:
     """A config carrying the personal-assistant's kind of non-ASCII values."""
     return {
-        "schema_version": _SCHEMA_VERSION,
+        "schema_version": _schema.SCHEMA_VERSION,
         "project": "mybot",
         "environment": "dev",
         "region": "us-east-1",
@@ -435,7 +457,7 @@ def test_save_load_and_schema_version_are_utf8_under_a_non_utf8_locale(tmp_path)
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout) == {
         "config": _spanish_config(),
-        "version": _SCHEMA_VERSION,
+        "version": _schema.SCHEMA_VERSION,
     }
     assert _SPANISH in cfg_path.read_bytes().decode("utf-8")
 

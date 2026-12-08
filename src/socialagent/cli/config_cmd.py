@@ -14,6 +14,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 from socialagent.cli import _deploy, _infra, _schema
 from socialagent.cli._errors import CliError
 from socialagent.cli._project import project_root
@@ -52,11 +54,16 @@ def _schema_version_for_new_environment(project_dir: Path, env: str) -> int:
     project that still holds its runtime copy was migrated (v4, ADR-0013), and
     never below v3; 4 when there are none.
     """
-    versions = [
-        file_schema_version(path)
-        for other in ("dev", "test", "prod")
-        if other != env and (path := find_config(project_dir, other)).exists()
-    ]
+    versions = []
+    for other in ("dev", "test", "prod"):
+        path = find_config(project_dir, other)
+        if other == env or not path.exists():
+            continue
+        try:
+            versions.append(file_schema_version(path))
+        except (OSError, yaml.YAMLError):
+            # A file nobody can read is no evidence the project was migrated.
+            versions.append(_schema.SHAPE_VERSION)
     if not versions:
         return _schema.SCHEMA_VERSION
     return min(max(max(versions), _schema.SHAPE_VERSION), _schema.SCHEMA_VERSION)

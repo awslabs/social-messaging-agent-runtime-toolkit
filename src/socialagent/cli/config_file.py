@@ -22,9 +22,6 @@ from socialagent.cli._errors import CliError, ConfigError
 from socialagent.cli._runner import CommandError, Runner, run
 
 
-_SCHEMA_VERSION = _schema.SCHEMA_VERSION
-
-
 def error_message_env_vars(config: dict[str, Any]) -> dict[str, str]:
     """Extract ERROR_MSG_* env vars from the yaml ``error_messages`` block.
 

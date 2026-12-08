@@ -189,6 +189,10 @@ def _check_inputs_are_the_stack(stack: Stack, yes: bool) -> None:
     destroyed.
     """
     version = file_schema_version(stack.cfg_path)
+    # ADR-0013 wiring: once deploy calls _migration.check_migrated, this
+    # message must name SCHEMA_VERSION, not SHAPE_VERSION. Telling a user to
+    # set 3 after the copy is gone leaves a v3 project with no copy, which a
+    # released CLI deploys without a runtime.
     if version < _schema.SHAPE_VERSION:
         raise CliError(
             f"{stack.cfg_path.name} is schema v{version}; deploying needs "
