@@ -137,11 +137,16 @@ def test_plain_pytest_runs_in_a_scaffolded_project(name, tmp_path, monkeypatch):
     cmd_init(argparse.Namespace(name="bot", blueprint=name, list_blueprints=False))
     project = tmp_path / "bot"
     (project / "tests" / "test_imports.py").write_text(_PROJECT_TEST, encoding="utf-8")
+    # No AWS environment: personal-assistant's agent.py builds a BedrockModel at
+    # import, which resolves the developer's credentials (and fails on an
+    # expired credential_process session) though it makes no request.
     env = {
         k: v
         for k, v in os.environ.items()
-        if k not in RUNTIME_SENTINELS and k != "PYTHONPATH"
+        if k not in RUNTIME_SENTINELS and k != "PYTHONPATH" and not k.startswith("AWS_")
     }
+    env["AWS_CONFIG_FILE"] = os.devnull
+    env["AWS_SHARED_CREDENTIALS_FILE"] = os.devnull
     env["AWS_EC2_METADATA_DISABLED"] = "true"
     result = subprocess.run(
         [sys.executable, "-P", "-m", "pytest", "-q", "-p", "no:cacheprovider"],
