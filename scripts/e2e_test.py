@@ -8,9 +8,9 @@ E2E smoke tests against a deployed SMART stack.
 Reads connection info from socialagent.<env>.yaml and invokes the AgentCore Runtime
 directly. Tests the full agent loop: prompt -> LLM -> tools -> response.
 
-The credentials need bedrock-agentcore:InvokeAgentRuntime on the stack's runtime and
+The credentials need bedrock-agentcore:InvokeAgentRuntime on the stack's runtime,
 scheduler:ListSchedules, which the scheduling check uses to read back the reminder the
-turn created.
+turn created, and kms:Encrypt on the grant key below.
 
 Each invoke carries a recipient grant for the test phone, as the webhook's do,
 so the agent's immediate sends, typing and schedules go out. The script mints it
@@ -18,7 +18,10 @@ with the stack's key: outputs.recipient_grant_key_arn (written by
 `socialagent config sync` and `deploy`), or RECIPIENT_GRANT_KEY_ARN to override.
 The key policy lets a role encrypt with it only when the role is in the stack's
 recipient_grant_test_minter_arns (set under `terraform:` on a test stack); for
-an assumed role that is the role ARN, not the session ARN.
+an assumed role that is the role ARN, not the session ARN. Its one Allow, to the
+account root, defers to IAM, so the role, which must be in the stack's account,
+also needs kms:Encrypt on the key in its IAM policy. That policy can require the
+encryption context socialagent:purpose=recipient-grant, which every mint sends.
 
 Usage:
     cd projects/<your-bot>
