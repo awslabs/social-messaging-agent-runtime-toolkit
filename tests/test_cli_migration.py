@@ -12,7 +12,11 @@ from pathlib import Path
 import pytest
 
 from socialagent.cli._errors import CliError
-from socialagent.cli._migration import check_migrated, find_unmigrated
+from socialagent.cli._migration import (
+    check_migrated,
+    find_unmigrated,
+    runtime_command_stub,
+)
 
 
 def _env_file(project: Path, env: str, version: int | None) -> None:
@@ -121,3 +125,48 @@ def test_other_yaml_files_are_ignored(tmp_path):
     _env_file(tmp_path, "dev", 4)
     (tmp_path / "templates.yaml").write_text("schema_version: 3\n")
     assert find_unmigrated(tmp_path) is None
+
+
+# `runtime status` and `runtime update` for one release after the cut. They
+# replace today's commands in the same commit that wires check_migrated in.
+
+
+@pytest.mark.parametrize("command", ["status", "update"])
+def test_the_runtime_stub_prints_the_steps_and_fails_until_migrated(
+    tmp_path, capsys, command
+):
+    _env_file(tmp_path, "dev", 3)
+    _copy(tmp_path)
+    assert runtime_command_stub(command, tmp_path) == 1
+    out = capsys.readouterr().out
+    assert f"`socialagent runtime {command}` goes away in the next release" in out
+    assert "1. Set `schema_version: 4` in socialagent.dev.yaml" in out
+    assert "2. Remove socialagent_runtime/" in out
+
+
+@pytest.mark.parametrize("command", ["status", "update"])
+def test_the_runtime_stub_says_a_migrated_project_is_done(tmp_path, capsys, command):
+    _env_file(tmp_path, "dev", 4)
+    assert runtime_command_stub(command, tmp_path) == 0
+    assert "This project is migrated." in capsys.readouterr().out
+
+
+def test_the_runtime_stub_finds_a_copy_in_the_configured_source_dir(tmp_path, capsys):
+    (tmp_path / "socialagent.dev.yaml").write_text(
+        "schema_version: 4\nproject: my-bot\nenvironment: dev\n"
+        "region: us-east-1\nagent:\n  source_dir: agent\n",
+        encoding="utf-8",
+    )
+    _copy(tmp_path / "agent")
+    assert runtime_command_stub("status", tmp_path) == 1
+    assert "Remove agent/socialagent_runtime/" in capsys.readouterr().out
+
+
+def test_the_runtime_stub_reads_a_file_that_does_not_load(tmp_path, capsys):
+    """The stub reads versions and source_dir raw, so a file with an unknown
+    field still gets the steps rather than a validation error."""
+    (tmp_path / "socialagent.dev.yaml").write_text(
+        "schema_version: 3\nproject: my-bot\nnot_a_field: 1\n", encoding="utf-8"
+    )
+    assert runtime_command_stub("update", tmp_path) == 1
+    assert "socialagent.dev.yaml" in capsys.readouterr().out

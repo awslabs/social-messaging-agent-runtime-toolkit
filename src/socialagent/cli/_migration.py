@@ -106,3 +106,41 @@ def check_migrated(project_dir: Path, source_dir: str | None = None) -> None:
     found = find_unmigrated(project_dir, source_dir)
     if found is not None:
         raise CliError(found.message())
+
+
+def _source_dir(project_dir: Path) -> str | None:
+    """``agent.source_dir`` from the project's first file that sets it.
+
+    Every environment builds the same agent, so any file names it. Read raw,
+    since these stubs run on projects whose files may not load.
+    """
+    for path in sorted(project_dir.glob("socialagent.*.yaml")):
+        try:
+            raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+        except (OSError, yaml.YAMLError):
+            continue
+        agent = raw.get("agent") if isinstance(raw, dict) else None
+        source = agent.get("source_dir") if isinstance(agent, dict) else None
+        if isinstance(source, str) and source:
+            return source
+    return None
+
+
+def runtime_command_stub(command: str, project_dir: Path) -> int:
+    """What ``socialagent runtime <command>`` prints for one release after the cut.
+
+    Both commands managed the project's copy, which no longer exists. They
+    print the steps that migrate the project, or that it is migrated, and
+    return the exit code: 1 while the project is not migrated, 0 once it is.
+    """
+    print(
+        f"`socialagent runtime {command}` goes away in the next release: the "
+        "deploy supplies the agent runtime, so a project holds no copy to "
+        "check or update (ADR-0013)."
+    )
+    found = find_unmigrated(project_dir, _source_dir(project_dir))
+    if found is None:
+        print("This project is migrated.")
+        return 0
+    print(found.message())
+    return 1
