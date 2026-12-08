@@ -3,14 +3,14 @@
 
 name: Merge gate
 
-# A pull request into main that changes a path matched by GATED_PATHS cannot
-# merge until one of the merge-gate environment's required reviewers signs off
-# on its head commit. Each push starts a new run, so a
-# sign-off never covers a commit pushed after it. A sign-off does not count when
-# it comes from the pull request's author, from the author, committer or a
-# Co-authored-by user of one of its commits as GitHub links them to accounts, or
-# from whoever started the run, or when its comment does not name the head
-# commit's full SHA.
+# A pull request into main that adds, changes, renames or deletes any path
+# UNGATED_PATHS does not match cannot merge until one of the merge-gate
+# environment's required reviewers signs off on its head commit. Each push
+# starts a new run, so a sign-off never covers a commit pushed after it. A
+# sign-off does not count when it comes from the pull request's author, from
+# the author, committer or a Co-authored-by user of one of its commits as GitHub
+# links them to accounts, or from whoever started the run, or when its comment
+# does not name the head commit's full SHA.
 #
 # The required check is the merge-gate commit status. The first job sets it to
 # pending on the head commit and the last job sets the result, so it exists for
@@ -18,14 +18,22 @@ name: Merge gate
 # a job of the same name in another workflow cannot release the merge: when a
 # check and a status share a name, both must pass. Before the first job sets it,
 # or if the run never starts, such a job alone would satisfy the check; a push
-# or a reopen starts a new run. A fork's token cannot set a status.
+# or a reopen starts a new run. A workflow that a fork's pull request adds runs
+# only on pull_request, pull_request_review and pull_request_review_comment,
+# each with a read-only token, so it can add a check run of any name but cannot
+# set a status in this repository. A workflow pushed to a branch of this
+# repository can be given statuses: write, so anyone who can push a branch here
+# can set this status (docs/threat-model.md, A025).
 #
 # pull_request_target, not pull_request: the run uses this file as it is on the
 # default branch, so a pull request cannot edit the gate that checks it, and an
 # outside contributor's run needs no approval before it reports. That is safe
 # only while no job checks out, builds or runs the pull request's code or puts
 # its text in a shell command: the jobs below read the pull request's files and
-# commits and this run's approvals from the API, and nothing else.
+# commits and this run's approvals from the API, and nothing else. GitHub blocks
+# pull_request_target in a public repository unless an Actions event policy that
+# applies to it, the repository's own or one set above it, allows the event for
+# this file; without one no run starts and the status is never set.
 on:
   pull_request_target: # zizmor: ignore[dangerous-triggers] reads metadata from the API only, never checks out the pull request
     types: [opened, synchronize, reopened]
@@ -33,9 +41,21 @@ on:
 permissions: {}
 
 env:
-  # A directory matches everything below it; the rest are single files.
+  # The paths a pull request may change without a sign-off: Markdown docs other
+  # than the threat model and the data flows, and the tests. Every other path is
+  # gated, so a new file or directory is gated until it is listed here. A path
+  # the list names is gated all the same when it holds a character other than
+  # an ASCII letter, a digit, . _ - or /, so that no Unicode look-alike, Windows
+  # short name (threat~1.md) or name ending in a newline, which $ alone would
+  # let through, passes; when a name in it is empty or starts with . or -, so
+  # that neither .. nor a tool's directory such as .cursor/ passes; and when it
+  # is an AGENTS.md, AGENT.md, CLAUDE.md or GEMINI.md in any case, which coding
+  # assistants follow in whatever directory they work in. The two docs are gated
+  # whatever the case of their names: on a case-insensitive file system
+  # docs/Threat-Model.md is docs/threat-model.md, and pulling a change that adds
+  # the first overwrites the second.
   # tests/test_merge_gate_workflow.py reads this value.
-  GATED_PATHS: '^((src|packages|blueprints|recipes|scripts|infra-terraform|socialagent-admin-console/(backend|infra-terraform)|\.github)(/|$)|(socialagent-admin-console/package(-lock)?\.json|pyproject\.toml|uv\.lock|\.ash\.yaml|Makefile|docs/threat-model\.(md|json))$)'
+  UNGATED_PATHS: '^(?!.*[^A-Za-z0-9._/-])(?!(.*/)?([./-]|$))(?!(.*/)?(?i:(agents?|claude|gemini)\.md)$)((README|CHANGELOG|CONTRIBUTING|ROADMAP|CONTRIBUTORS|CODE_OF_CONDUCT)\.md|tests/.+|docs/(?!(?i:(threat-model|data-flows)\.md)$).+\.md|socialagent-admin-console/(README\.md|docs/.+\.md))$'
 
 # A new push cancels the run still waiting on the previous head.
 concurrency:
@@ -60,6 +80,12 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          # From the lines of files.jsonl: whether any name, old or new, is off
+          # the UNGATED_PATHS list. An empty list is gated too: a change passes
+          # unsigned only on evidence that every path it touches is ungated.
+          # tests/test_merge_gate_workflow.py runs this filter.
+          GATED_FILTER: >-
+            map(.[]) | length == 0 or any(test($re) | not)
         run: |
           set -euo pipefail
           gh api -X POST "repos/$REPO/statuses/$HEAD_SHA" -f context=merge-gate -f state=pending \
@@ -88,7 +114,8 @@ jobs:
             exit 1
           fi
           # One JSON line per file. A rename or copy counts at both ends, so
-          # moving a file out of a gated path is gated too.
+          # moving a file between a gated and an ungated path is gated either
+          # way, and a deleted file is listed under its own path.
           gh api --paginate "repos/$REPO/pulls/$PR/files?per_page=100" \
             --jq '.[] | [.filename, (.previous_filename // empty)] | tojson' > "$RUNNER_TEMP/files.jsonl"
           listed=$(jq -s length "$RUNNER_TEMP/files.jsonl")
@@ -96,12 +123,13 @@ jobs:
             echo "::error::Listed $listed changed files, expected $changed"
             exit 1
           fi
-          # The list must belong to the head this run reports on.
-          if [ "$(gh api "repos/$REPO/pulls/$PR" --jq .head.sha)" != "$HEAD_SHA" ]; then
-            echo "::error::The head commit moved while the files were listed; the run for the new commit decides."
+          # The list must belong to the head this run reports on, taken against
+          # main: a retarget while the files were listed starts no new run.
+          if [ "$(gh api "repos/$REPO/pulls/$PR" --jq '.head.sha + " " + .base.ref')" != "$HEAD_SHA main" ]; then
+            echo "::error::The head commit or the base moved while the files were listed. A push starts a new run; after retargeting to main, close and reopen the pull request so this check runs again."
             exit 1
           fi
-          gated=$(jq -s --arg re "$GATED_PATHS" 'map(.[]) | any(test($re))' "$RUNNER_TEMP/files.jsonl")
+          gated=$(jq -s --arg re "$UNGATED_PATHS" "$GATED_FILTER" "$RUNNER_TEMP/files.jsonl")
           echo "gated=$gated" >> "$GITHUB_OUTPUT"
           echo "Gated paths changed: $gated"
 

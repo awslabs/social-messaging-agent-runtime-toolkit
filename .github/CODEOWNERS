@@ -31,7 +31,8 @@
 # Security: CI and release machinery, the security policy, the threat model, data
 # flows, and every Terraform file that defines an IAM role or policy
 # (tests/test_release_files.py fails when another one appears). Last, so these
-# lines win over the areas above.
+# lines win over the areas above. Every path here needs the merge gate's
+# sign-off (tests/test_merge_gate_workflow.py).
 /.github/                                                        @emolvera
 /SECURITY.md                                                     @emolvera
 /docs/threat-model.md                                            @emolvera
