@@ -60,10 +60,10 @@ global_settings:
       reason: "[TEST FIXTURE] urlopen polls a scaffolded agent's health check at the fixed localhost URL http://127.0.0.1:8080/ping, not user input"
     - rule_id: B102
       path: "tests/test_blueprint_scheduler_tools.py"
-      reason: "[TEST FIXTURE] exec runs one function read from the repo's own blueprints/appointment-scheduler/agent.py, which cannot be imported because it starts the server at module level; no external input"
+      reason: "[TEST FIXTURE] exec runs one function read from the repo's own blueprints/appointment-scheduler/agent.py, so the test needs neither the agent's dependencies nor its environment; no external input"
     - rule_id: B102
       path: "tests/test_appointment_scheduler_cancel_confirmation.py"
-      reason: "[TEST FIXTURE] exec runs one function read from the repo's own blueprints/appointment-scheduler/agent.py, which cannot be imported because it starts the server at module level; no external input"
+      reason: "[TEST FIXTURE] exec runs one function read from the repo's own blueprints/appointment-scheduler/agent.py, so the test needs neither the agent's dependencies nor its environment; no external input"
 
     # === detect-secrets ===
     # Test fixtures and *.example templates hold fake values, so they are
@@ -99,15 +99,6 @@ global_settings:
     - rule_id: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected
       path: "src/socialagent/media/transcriber.py"
       reason: "[FALSE POSITIVE] urlopen targets only the transcript URI returned by Amazon Transcribe, not user input; the same call bandit flags as B310"
-    - rule_id: python.flask.security.audit.app-run-security-config.avoid_using_app_run_directly
-      path: "blueprints/minimal/agent.py"
-      reason: "[FALSE POSITIVE] app is a bedrock_agentcore BedrockAgentCoreApp (Starlette on uvicorn), not Flask. app.run() is its documented entrypoint, serving /invocations and /ping on port 8080 in the AgentCore Runtime container; the app is built with debug at its False default"
-    - rule_id: python.flask.security.audit.app-run-security-config.avoid_using_app_run_directly
-      path: "blueprints/personal-assistant/agent.py"
-      reason: "[FALSE POSITIVE] app is a bedrock_agentcore BedrockAgentCoreApp (Starlette on uvicorn), not Flask. app.run() is its documented entrypoint, serving /invocations and /ping on port 8080 in the AgentCore Runtime container; the app is built with debug at its False default"
-    - rule_id: python.flask.security.audit.app-run-security-config.avoid_using_app_run_directly
-      path: "blueprints/appointment-scheduler/agent.py"
-      reason: "[FALSE POSITIVE] app is a bedrock_agentcore BedrockAgentCoreApp (Starlette on uvicorn), not Flask. app.run() is its documented entrypoint, serving /invocations and /ping on port 8080 in the AgentCore Runtime container; the app is built with debug at its False default"
     # --- terraform: IAM ---
     - rule_id: terraform.lang.security.iam.no-iam-creds-exposure.no-iam-creds-exposure
       path: "infra-terraform/modules/runtime/codebuild.tf"

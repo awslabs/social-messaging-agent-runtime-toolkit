@@ -11,18 +11,13 @@ thing it must not do.
 from __future__ import annotations
 
 import json
-import sys
-from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
 from botocore.exceptions import ClientError
 
-_AGENT_PATH = str(Path(__file__).parent.parent / "packages" / "socialagent-runtime")
-if _AGENT_PATH not in sys.path:
-    sys.path.insert(0, _AGENT_PATH)
 
-import state as state_mod  # noqa: E402
+from socialagent_runtime import state as state_mod
 
 PHONE = "+5215555550100"
 KEY = "current_operation_id"

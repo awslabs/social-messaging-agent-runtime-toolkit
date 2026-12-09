@@ -13,10 +13,7 @@ import logging
 import os
 from dataclasses import dataclass
 
-try:
-    from .constants import DEV_MODE_VALUE
-except ImportError:
-    from constants import DEV_MODE_VALUE  # type: ignore[no-redef]
+from .constants import DEV_MODE_VALUE
 
 logger = logging.getLogger(__name__)
 
@@ -107,11 +104,13 @@ class AgentConfig:
             if not cfg.notification_lambda_arn:
                 # Fatal, unlike the warnings below: with no notification Lambda
                 # there is no outbound path at all, so the agent could only fail
-                # silently on every turn. Better to refuse to start than to accept
-                # messages and drop them.
+                # silently on every turn. Better to refuse than to accept messages
+                # and drop them. This runs when the configuration first loads: at
+                # start for an agent that imports it there (the blueprints do), on
+                # the first turn otherwise.
                 raise ValueError(
                     "NOTIFICATION_LAMBDA_ARN is not set. The agent cannot send "
-                    "anything without it, so it will not start. Set it to the "
+                    "anything without it, so it refuses to run. Set it to the "
                     "stack's notification Lambda ARN, or to the literal "
                     f"{DEV_MODE_VALUE!r} to run with local dev stubs "
                     "(this is what `socialagent dev` does)."

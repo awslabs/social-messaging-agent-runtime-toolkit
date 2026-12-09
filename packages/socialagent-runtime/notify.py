@@ -43,14 +43,9 @@ from typing import Generator
 
 import boto3
 
-try:
-    from ._devfiles import dev_dir, private_dir, write_private
-    from .config import config
-    from .phone import mask_phone, normalize_phone
-except ImportError:
-    from _devfiles import dev_dir, private_dir, write_private  # type: ignore[no-redef]
-    from config import config  # type: ignore[no-redef]
-    from phone import mask_phone, normalize_phone  # type: ignore[no-redef]
+from ._devfiles import dev_dir, private_dir, write_private
+from .config import config
+from .phone import mask_phone, normalize_phone
 
 logger = logging.getLogger(__name__)
 

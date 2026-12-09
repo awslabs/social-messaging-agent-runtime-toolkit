@@ -7,8 +7,6 @@ from __future__ import annotations
 
 import base64
 import json
-import sys
-from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -16,14 +14,10 @@ import pytest
 from socialagent.constants import SOCIALAGENT_VERSION
 from socialagent.providers.eum_social import EUMSocialProvider, _verify_sns_signature
 
-# The real _validate_payload; conftest stubs bedrock_agentcore and puts
-# packages/socialagent-runtime on the path, so import it rather than mirroring it (a mirror
+# The real _validate_payload; conftest stubs bedrock_agentcore and loads
+# socialagent_runtime, so import it rather than mirroring it (a mirror
 # silently drifts from the code it claims to cover).
-_AGENT_DIR = str(Path(__file__).parent.parent / "packages" / "socialagent-runtime")
-if _AGENT_DIR not in sys.path:
-    sys.path.insert(0, _AGENT_DIR)
-
-from socialagent_runtime import _validate_payload  # noqa: E402
+from socialagent_runtime import _validate_payload
 
 
 # ── socialagent-runtime version validation ─────────────────────────────────────────────
