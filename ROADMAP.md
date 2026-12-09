@@ -29,7 +29,7 @@ Every message type the WhatsApp Business Platform offers, buildable from a tool 
 | **Reactions**: react to a user message | 2026.11 | ✅ |  | [#122](https://github.com/awslabs/social-messaging-agent-runtime-toolkit/issues/122) | `messages.reaction(message_id, emoji)` |
 | **Mark as read** so the user sees blue ticks when the bot answers | 2026.10 | ✅ |  |  | `send_typing` sends `status: read` with the typing indicator in one SendWhatsAppMessage call on every inbound message; a provider test pins the payload |
 | **Contacts**: send a contact card; receive a shared contact | later | ⬜ |  |  | `messages.contact()`; inbound parsed to name + phones |
-| Video and document persistence: store inbound video/PDF in the media bucket and hand the agent a key, as audio does today | later | ⬜ |  |  | Extend `media/` beyond the transcriber; keys under `media/` already allowed by IAM |
+| Video and document persistence: store inbound video/PDF in the media bucket and hand the agent a key, as audio does today | later | ⬜ |  |  | Extend `media/` beyond the transcriber; the runtime role writes only `voice/` and `images/` and reads `media/inbound/` |
 | **Catalog and commerce**: single-product and multi-product messages, inbound orders | later | ⬜ | Meta catalog; an adopter |  | Needs a Meta catalog; no current adopter |
 | Group messaging | — | ❌ |  |  | The envelope pins `recipient_type` to `individual` on purpose; the Business Platform's group support is limited and off-scope |
 
@@ -81,7 +81,7 @@ What runs inside AgentCore alongside the developer's agent.
 | Story | Release | Status | Gate | Issue | Tasks |
 |---|---|---|---|---|---|
 | A current Claude model as the blueprint default, configurable in `socialagent.<env>.yaml`; the model id is named only in `docs/configuration.md` so a change does not leave stale docs | 2026.10 | ✅ |  |  | — |
-| Warn in the console when the deployed model reaches `LEGACY` | 2027.1 | ⬜ |  | [#128](https://github.com/awslabs/social-messaging-agent-runtime-toolkit/issues/128) | `bedrock:GetFoundationModel` |
+| Warn in the console when the deployed model reaches `LEGACY` | 2026.12 | 🟢 |  | [#128](https://github.com/awslabs/social-messaging-agent-runtime-toolkit/issues/128) | `bedrock:GetFoundationModel` |
 | Token usage and estimated cost per stack | later | ⬜ |  | [#129](https://github.com/awslabs/social-messaging-agent-runtime-toolkit/issues/129) | Price List with a 24-hour cache and a fallback table |
 | Per-stack cost through application inference profiles | later | ⬜ |  |  |  |
 | Optional `MODEL_ID` for the handler Lambdas | later | ⬜ |  |  |  |
@@ -235,8 +235,8 @@ The same stories, by target. Generated from the tables above by `scripts/roadmap
 
 **2026.11**: Shipped: Reactions; Release workflow.
 
-**2026.12**: In review: Auto-label pull requests by path; Review attention routed by what changed, not only where. In progress: Two things ship differently; The CLI from PyPI. Not started: Release playbook.
+**2026.12**: In review: Warn in the console when the deployed model reaches `LEGACY`; Auto-label pull requests by path; Review attention routed by what changed, not only where. In progress: Two things ship differently; The CLI from PyPI. Not started: Release playbook.
 
-**2027.1**: Not started: Warn in the console when the deployed model reaches `LEGACY`; `socialagent init` scaffolds into `./<name>`; `socialagent config import --from-stack`; Documentation site; Console route coverage; ASH results as a pull-request comment; Dependabot auto-merge; ASH as a scheduled full-repository scan; Dependency manifest; Documentation site tooling.
+**2027.1**: Not started: `socialagent init` scaffolds into `./<name>`; `socialagent config import --from-stack`; Documentation site; Console route coverage; ASH results as a pull-request comment; Dependabot auto-merge; ASH as a scheduled full-repository scan; Dependency manifest; Documentation site tooling.
 
 **Later**: Not started: Multi-message media batches; WhatsApp Flows; Contacts; Video and document persistence; Catalog and commerce; Template components; Carousel templates; Template analytics; Delivery status webhooks; Detect a WABA whose event destination points at a…; Wheel installs know their lineage without git; A reverted runtime reads as current, not earlier; Token usage and estimated cost per stack; Per-stack cost through application inference profiles; Optional `MODEL_ID` for the handler Lambdas; Delivery rate per stack; Console extensions; Analytics; Repository stats and quality metrics; Governance; `handoff`; Structured event bus; Channel adapters; Neutral default locale; Host contract v1; Extension loader; `socialagent extension` CLI; One reference extension, open source, end to end.

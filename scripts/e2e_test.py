@@ -8,6 +8,18 @@ E2E smoke tests against a deployed SMART stack.
 Reads connection info from socialagent.<env>.yaml and invokes the AgentCore Runtime
 directly. Tests the full agent loop: prompt -> LLM -> tools -> response.
 
+The credentials need bedrock-agentcore:InvokeAgentRuntime on the stack's runtime and
+scheduler:ListSchedules, which the scheduling check uses to read back the reminder the
+turn created.
+
+Each invoke carries a recipient grant for the test phone, as the webhook's do,
+so the agent's immediate sends, typing and schedules go out. The script mints it
+with the stack's key: outputs.recipient_grant_key_arn (written by
+`socialagent config sync` and `deploy`), or RECIPIENT_GRANT_KEY_ARN to override.
+The key policy lets a role encrypt with it only when the role is in the stack's
+recipient_grant_test_minter_arns (set under `terraform:` on a test stack); for
+an assumed role that is the role ARN, not the session ARN.
+
 Usage:
     cd projects/<your-bot>
     AWS_PROFILE=<profile> python ../../scripts/e2e_test.py
@@ -19,10 +31,14 @@ import argparse
 import json
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import boto3
 import yaml
+
+from socialagent.config import GrantConfig
+from socialagent.grants import mint_grant
 
 PHONE = "+5215500000000"
 DIGITS = "5215500000000"
@@ -40,7 +56,20 @@ def load_config(env: str) -> dict:
     return yaml.safe_load(path.read_text(encoding="utf-8"))
 
 
-def invoke(client, runtime_arn: str, prompt: str, session_id: str, memory_id: str = "__socialagent_dev__") -> str:
+def grant_minter(config: dict, kms_client=None) -> Callable[[], str]:
+    """A function that mints a fresh grant for PHONE; exits first without a key."""
+    outputs = config.get("outputs") or {}
+    key_arn = GrantConfig.from_env().key_arn or outputs.get("recipient_grant_key_arn", "")
+    if not key_arn:
+        print(f"{FAIL} No recipient grant key: outputs.recipient_grant_key_arn is empty")
+        print("  Run: socialagent config sync --env <env>, or set RECIPIENT_GRANT_KEY_ARN")
+        print("  The role this script runs as must be in terraform.recipient_grant_test_minter_arns")
+        sys.exit(1)
+    # Minted per invoke: a grant lasts 15 minutes and a run can take longer.
+    return lambda: mint_grant(PHONE, source="conversation", key_arn=key_arn, kms_client=kms_client)
+
+
+def invoke(client, runtime_arn: str, prompt: str, session_id: str, memory_id: str = "__socialagent_dev__", *, mint: Callable[[], str]) -> str:
     ts = int(time.time())
     payload = {
         "prompt": prompt,
@@ -53,6 +82,7 @@ def invoke(client, runtime_arn: str, prompt: str, session_id: str, memory_id: st
             "message_id": f"e2e-{ts}",
             "message_type": "text",
             "region": "us-east-1",
+            "grant": mint(),
         },
     }
     # runtimeSessionId must be >= 33 chars
@@ -68,8 +98,8 @@ def invoke(client, runtime_arn: str, prompt: str, session_id: str, memory_id: st
     return result.get("result", str(result))
 
 
-def test_greeting(client, arn, memory_id) -> bool:
-    text = invoke(client, arn, "Hi, what can you do?", f"greeting-{int(time.time())}", memory_id)
+def test_greeting(client, arn, memory_id, mint) -> bool:
+    text = invoke(client, arn, "Hi, what can you do?", f"greeting-{int(time.time())}", memory_id, mint=mint)
     ok = len(text) > 20
     print(f"  {PASS if ok else FAIL} Greeting response ({len(text)} chars)")
     if not ok:
@@ -77,8 +107,8 @@ def test_greeting(client, arn, memory_id) -> bool:
     return ok
 
 
-def test_whatsapp_formatting(client, arn, memory_id) -> bool:
-    text = invoke(client, arn, "List 3 things you can help with", f"fmt-{int(time.time())}", memory_id)
+def test_whatsapp_formatting(client, arn, memory_id, mint) -> bool:
+    text = invoke(client, arn, "List 3 things you can help with", f"fmt-{int(time.time())}", memory_id, mint=mint)
     has_bold = "*" in text
     has_emoji = any(ord(c) > 0x1F600 for c in text)
     ok = has_bold or has_emoji
@@ -88,11 +118,11 @@ def test_whatsapp_formatting(client, arn, memory_id) -> bool:
     return ok
 
 
-def test_remember_recall(client, arn, memory_id) -> bool:
+def test_remember_recall(client, arn, memory_id, mint) -> bool:
     session = f"state-{int(time.time())}"
 
     # Remember
-    text = invoke(client, arn, "Remember that my favorite color is blue", session, memory_id)
+    text = invoke(client, arn, "Remember that my favorite color is blue", session, memory_id, mint=mint)
     stored = any(w in text.lower() for w in ["stored", "remember", "noted", "got it", "blue", "save"])
     print(f"  {PASS if stored else FAIL} Remember tool (response mentions storage)")
 
@@ -102,7 +132,7 @@ def test_remember_recall(client, arn, memory_id) -> bool:
 
     # Recall
     time.sleep(2)
-    text = invoke(client, arn, "What is my favorite color?", session, memory_id)
+    text = invoke(client, arn, "What is my favorite color?", session, memory_id, mint=mint)
     recalled = "blue" in text.lower()
     print(f"  {PASS if recalled else FAIL} Recall tool (response contains 'blue')")
     if not recalled:
@@ -110,10 +140,32 @@ def test_remember_recall(client, arn, memory_id) -> bool:
     return stored and recalled
 
 
-def test_scheduling(client, arn, memory_id) -> bool:
-    text = invoke(client, arn, "Remind me in 5 minutes to drink water", f"sched-{int(time.time())}", memory_id)
-    ok = any(w in text.lower() for w in ["scheduled", "remind", "minutes", "water", "set", "alarm"])
-    print(f"  {PASS if ok else FAIL} Schedule reminder")
+def schedule_prefix(env: str, project: str) -> str:
+    """The name prefix of the test phone's schedules on the stack.
+
+    The stack names a schedule {env}-{project}-{schedule id}. This covers the ids the
+    runtime generates, {digits}-{operation}-{hash}, which every personal-assistant tool
+    uses; an id the runtime also counts as the phone's, a trailing <label>-{digits}, does
+    not start with the digits and is not listed (docs/events-scheduling.md).
+    """
+    return f"{env}-{project}-{DIGITS}-"
+
+
+def schedule_names(scheduler, prefix: str) -> set[str]:
+    names: set[str] = set()
+    for page in scheduler.get_paginator("list_schedules").paginate(NamePrefix=prefix):
+        names.update(s["Name"] for s in page["Schedules"])
+    return names
+
+
+def test_scheduling(client, arn, memory_id, mint, scheduler, prefix: str) -> bool:
+    # The reply's wording follows the blueprint's language, so the check is the schedule the
+    # turn created for the test phone, read back from EventBridge Scheduler.
+    before = schedule_names(scheduler, prefix)
+    text = invoke(client, arn, "Remind me in 5 minutes to drink water", f"sched-{int(time.time())}", memory_id, mint=mint)
+    created = sorted(schedule_names(scheduler, prefix) - before)
+    ok = bool(created)
+    print(f"  {PASS if ok else FAIL} Schedule reminder ({', '.join(created) or 'no new schedule'})")
     if not ok:
         print(f"    Response: {text[:200]}")
     return ok
@@ -134,20 +186,25 @@ def main():
     print(f"Runtime: {arn}")
     print(f"Memory:  {memory_id}\n")
 
-    client = boto3.client("bedrock-agentcore", region_name=config.get("region", "us-east-1"))
+    # Before any call, so a missing key stops the run with nothing invoked.
+    mint = grant_minter(config)
+    region = config.get("region", "us-east-1")
+    client = boto3.client("bedrock-agentcore", region_name=region)
+    scheduler = boto3.client("scheduler", region_name=region)
+    prefix = schedule_prefix(env, project)
 
     tests = [
-        ("Agent responds to greeting", test_greeting),
-        ("WhatsApp formatting", test_whatsapp_formatting),
-        ("Remember + Recall", test_remember_recall),
-        ("Scheduling", test_scheduling),
+        ("Agent responds to greeting", lambda: test_greeting(client, arn, memory_id, mint)),
+        ("WhatsApp formatting", lambda: test_whatsapp_formatting(client, arn, memory_id, mint)),
+        ("Remember + Recall", lambda: test_remember_recall(client, arn, memory_id, mint)),
+        ("Scheduling", lambda: test_scheduling(client, arn, memory_id, mint, scheduler, prefix)),
     ]
 
     results = []
     for name, fn in tests:
         print(f"\n[{name}]")
         try:
-            results.append(fn(client, arn, memory_id))
+            results.append(fn())
         except Exception as e:
             print(f"  {FAIL} Exception: {e}")
             results.append(False)

@@ -53,7 +53,6 @@ without affecting the other tabs or the global nav.
 | Send WhatsApp message (text or template) | Sidebar button, always accessible |
 | Reply in conversation (text or template) | Reply bar in chat modal |
 | Trigger event to stack | Wizard with payload templates |
-| Update Lambda env vars | Confirmation modal |
 | Restart Lambda (cold start) | Confirmation modal |
 | Restart AgentCore Runtime | Confirmation modal |
 | Change SNS destination (admin; registered topics on the same WABA only) | Confirmation modal |
