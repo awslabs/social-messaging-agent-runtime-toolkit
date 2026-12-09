@@ -61,7 +61,7 @@ def _schema_version_for_new_environment(project_dir: Path, env: str) -> int:
             continue
         try:
             versions.append(file_schema_version(path))
-        except (OSError, yaml.YAMLError):
+        except (OSError, UnicodeDecodeError, yaml.YAMLError):
             # A file nobody can read is no evidence the project was migrated.
             versions.append(_schema.SHAPE_VERSION)
     if not versions:

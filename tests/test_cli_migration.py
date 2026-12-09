@@ -166,6 +166,14 @@ def test_a_file_that_is_not_yaml_is_left_to_load(tmp_path):
     assert find_unmigrated(tmp_path) is None
 
 
+def test_a_file_that_is_not_utf8_is_left_to_load(tmp_path):
+    (tmp_path / "socialagent.dev.yaml").write_bytes(
+        b"schema_version: 3\nproject: \xff\n"
+    )
+    _env_file(tmp_path, "prod", 4)
+    assert find_unmigrated(tmp_path) is None
+
+
 def test_a_v3_file_without_a_copy_is_not_said_to_use_the_vendored_runtime(tmp_path):
     _env_file(tmp_path, "dev", 3)
     message = find_unmigrated(tmp_path).message()

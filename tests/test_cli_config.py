@@ -141,6 +141,13 @@ def test_config_init_counts_an_unreadable_other_file_as_v3(project):
     written = yaml.safe_load(find_config(project, "prod").read_text(encoding="utf-8"))
     assert written["schema_version"] == 3
 
+    # A file that is not UTF-8 is unreadable too.
+    find_config(project, "prod").unlink()
+    find_config(project, "dev").write_bytes(b"schema_version: 4\nproject: \xff\n")
+    cmd_config(_args("init", env="prod"), _parser())
+    written = yaml.safe_load(find_config(project, "prod").read_text(encoding="utf-8"))
+    assert written["schema_version"] == 3
+
 
 def test_config_init_preserves_commented_hints(project):
     """The template's commented error_messages block guides the next edit."""

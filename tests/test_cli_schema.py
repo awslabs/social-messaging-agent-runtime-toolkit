@@ -120,6 +120,14 @@ def test_guardrail_keys_in_agent_environment_point_at_terraform_guardrail():
         )
 
 
+def test_load_names_a_file_that_is_not_utf8(tmp_path):
+    """A clean ConfigError, not a UnicodeDecodeError traceback."""
+    p = tmp_path / "socialagent.dev.yaml"
+    p.write_bytes(b"schema_version: 4\nproject: \xff\n")
+    with pytest.raises(ConfigError, match=r"socialagent\.dev\.yaml is not UTF-8"):
+        load(p)
+
+
 def test_load_refuses_a_guardrail_key_in_agent_environment(tmp_path):
     """Every command reads the file through load(), so this fails before a plan."""
     p = tmp_path / "socialagent.dev.yaml"
