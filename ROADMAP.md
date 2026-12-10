@@ -105,7 +105,7 @@ From `init` to a running bot, and keeping it running.
 | **`socialagent init --blueprint`** replaces `--template`: the scaffolds are called blueprints everywhere else, and `template` is what WhatsApp calls an approved message. `--template` and `--list-templates` are removed, no alias (beta CLI) | 2026.10 | ✅ |  |  | — |
 | **`deploy --plan` warns before orphaning a stack**: a change of bucket layout, Terraform state prefix or workspace | 2026.10 | ✅ |  |  | Ten lines over `terraform show -json`; these three changes are buried in a 19,000-line archive diff today |
 | **`infra-terraform/envs/` retired**; `make tf-apply` reads `socialagent config tfvars` | 2026.10 | ✅ |  |  | A hand-written tfvars directory is how a live stack's config was lost |
-| **`socialagent init` scaffolds into `./<name>`** by default; the toolkit checkout is the special case | 2027.1 | ⬜ | ADR | [#130](https://github.com/awslabs/social-messaging-agent-runtime-toolkit/issues/130) | ADR first: changes every doc and blueprint test |
+| **`socialagent init` scaffolds into `./<name>`** by default; the toolkit checkout is the special case | 2027.1 | ⬜ | ADR | [#130](https://github.com/awslabs/social-messaging-agent-runtime-toolkit/issues/130) | Both destinations already ship; [proposed ADR](docs/adr/0015-init-project-directory.md) records the convention for review |
 | **`socialagent config import --from-stack`**: rebuild the YAML from `terraform output` and the webhook Lambda's env | 2027.1 | ⬜ |  | [#131](https://github.com/awslabs/social-messaging-agent-runtime-toolkit/issues/131) | The by-hand version took an hour |
 | Shared-bucket worked example in `configuration.md` | 2026.10 | ✅ |  |  | Omitting the shared-bucket variables silently moves an existing stack to new buckets |
 
