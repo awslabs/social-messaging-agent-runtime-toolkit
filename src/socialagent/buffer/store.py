@@ -13,6 +13,7 @@ dedicated key namespace so it never collides with agent state:
     pk = "buf#{phone}"
     sk = "msg#{seq:020d}#{message_id}"   ← one item per inbound message (append-only)
     sk = "meta"                          ← per-phone version stamp / counters
+    sk = "lease#flush"                   ← active flush holder and expiry
 
 Why append-only: two messages arriving ~1s apart must never clobber each other.
 Each message is its own ``put_item`` keyed by a monotonic ``seq``; the flush does
@@ -30,11 +31,13 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import secrets
 import time
 from typing import Any
 
 import boto3
 from boto3.dynamodb.conditions import Key
+from botocore.exceptions import ClientError
 
 from socialagent.constants import DEV_MODE_VALUE
 from socialagent.utils.devfiles import dev_dir, private_dir, write_private
@@ -44,6 +47,10 @@ logger = logging.getLogger(__name__)
 _PK_PREFIX = "buf#"
 _META_SK = "meta"
 _MSG_SK_PREFIX = "msg#"
+_FLUSH_LEASE_SK = "lease#flush"
+# Longer than the 120-second webhook timeout and shorter than the 150-second
+# SQS visibility timeout. Retrying a crashed invocation can reclaim the lease.
+_FLUSH_LEASE_SECONDS = 135
 
 # Dev-mode file store, separate from the agent state file, in the same
 # owner-only per-user directory (0700, file 0600). Not concurrency-safe by
@@ -160,11 +167,55 @@ class BufferStore:
             return int(store.get(f"{_pk(phone)}#{_META_SK}", {}).get("latest_seq", 0))
 
         def _read() -> int:
-            resp = table.get_item(Key={"pk": _pk(phone), "sk": _META_SK})
+            resp = table.get_item(
+                Key={"pk": _pk(phone), "sk": _META_SK}, ConsistentRead=True
+            )
             item = resp.get("Item")
             return int(item["latest_seq"]) if item and "latest_seq" in item else 0
 
         return await asyncio.to_thread(_read)
+
+    async def take_flush_lease(self, phone: str, now: int) -> str | None:
+        """Take the sender's flush lease, or return None when another flush owns it."""
+        table = self._table()
+        if table is None:
+            raise RuntimeError("buffer flush requires the DynamoDB state table")
+        holder = secrets.token_hex(16)
+        try:
+            await asyncio.to_thread(
+                table.update_item,
+                Key={"pk": _pk(phone), "sk": _FLUSH_LEASE_SK},
+                ConditionExpression="attribute_not_exists(holder) OR #t <= :now",
+                UpdateExpression="SET holder = :holder, #t = :expires",
+                ExpressionAttributeNames={"#t": "ttl"},
+                ExpressionAttributeValues={
+                    ":holder": holder,
+                    ":now": now,
+                    ":expires": now + _FLUSH_LEASE_SECONDS,
+                },
+            )
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
+                raise
+            return None
+        return holder
+
+    async def release_flush_lease(self, phone: str, holder: str) -> None:
+        """Release a lease only if the same holder still owns it."""
+        table = self._table()
+        try:
+            # UpdateItem is already granted to the webhook. The empty item
+            # keeps its TTL and the next holder can claim it immediately.
+            await asyncio.to_thread(
+                table.update_item,
+                Key={"pk": _pk(phone), "sk": _FLUSH_LEASE_SK},
+                ConditionExpression="holder = :holder",
+                UpdateExpression="REMOVE holder",
+                ExpressionAttributeValues={":holder": holder},
+            )
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
+                raise
 
     # ── message buffer ────────────────────────────────────────────────────────
     async def append_message(
@@ -229,6 +280,7 @@ class BufferStore:
                 "KeyConditionExpression": (
                     Key("pk").eq(_pk(phone)) & Key("sk").begins_with(_MSG_SK_PREFIX)
                 ),
+                "ConsistentRead": True,
             }
             while True:
                 resp = table.query(**kwargs)
@@ -289,8 +341,9 @@ class BufferStore:
     async def clear(self, phone: str) -> None:
         """Delete all buffered messages AND the meta/version stamp for a phone.
 
-        Called after a successful flush. Resets the generation token to 0 so the
-        next burst starts a fresh sequence.
+        Resets the generation token to 0 so the next burst starts a fresh
+        sequence. An active flush lease protects the sender until its owner
+        finishes, even if a full purge runs.
         """
         table = self._table()
         if table is None:
@@ -310,7 +363,11 @@ class BufferStore:
             }
             while True:
                 resp = table.query(**kwargs)
-                sks.extend(item["sk"] for item in resp.get("Items", []))
+                sks.extend(
+                    item["sk"]
+                    for item in resp.get("Items", [])
+                    if item["sk"] != _FLUSH_LEASE_SK
+                )
                 lek = resp.get("LastEvaluatedKey")
                 if not lek:
                     break
