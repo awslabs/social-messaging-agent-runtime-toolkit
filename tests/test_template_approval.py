@@ -31,7 +31,7 @@ from socialagent.handlers.webhook import make_webhook_handler
 from socialagent.handlers.scheduled import is_retryable
 from socialagent.providers import TemplateNotApprovedError
 from socialagent.providers.eum_social import EUMSocialProvider
-from socialagent.types import StatusUpdate
+from socialagent.types import OutboundMessage, StatusUpdate
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PHONE = "+15555550100"
@@ -403,6 +403,153 @@ def test_the_remembered_refusals_are_bounded(clock, monkeypatch) -> None:
     refuse("g")
     # "e" had expired and "f" had not, with room left for both.
     assert remembered() == ["f", "g"]
+
+
+# ── A "template" OutboundMessage gets the same checks (#293) ─────────────────
+
+
+def _template_message(
+    name: str = "reminder_clean",
+    language: str = "es_MX",
+    components: list | None = None,
+) -> OutboundMessage:
+    return OutboundMessage(
+        type="template",
+        payload={
+            "template": {
+                "name": name,
+                "language": {"code": language},
+                "components": components or [],
+            }
+        },
+    )
+
+
+def _send_message(p: EUMSocialProvider, message: OutboundMessage) -> str:
+    return asyncio.run(p.send_message(PHONE, message))
+
+
+@pytest.mark.parametrize("status", ["PENDING", "REJECTED", "PAUSED", "DISABLED"])
+def test_send_message_refuses_a_template_not_approved(status: str) -> None:
+    p, sent = _provider(_template("dev_pa_reminder_clean", status))
+    with pytest.raises(TemplateNotApprovedError, match=f"is {status}, not APPROVED"):
+        _send_message(p, _template_message())
+    assert sent == []
+
+
+def test_send_message_refuses_a_template_the_waba_does_not_list() -> None:
+    p, sent = _provider(_template("dev_pa_reminder_clean", "APPROVED"))
+    with pytest.raises(
+        TemplateNotApprovedError, match="not on the WhatsApp Business Account"
+    ):
+        _send_message(p, _template_message(name="someone_elses_template"))
+    assert sent == []
+    # The lookup asked about the stack's prefixed name, not the bare one.
+    with pytest.raises(TemplateNotApprovedError) as caught:
+        _send_message(p, _template_message(name="someone_elses_template"))
+    assert caught.value.name == "dev_pa_someone_elses_template"
+
+
+def test_send_message_prefixes_the_template_name_once() -> None:
+    p, sent = _provider(_template("dev_pa_reminder_clean", "APPROVED"))
+    _send_message(p, _template_message(name="reminder_clean"))
+    _send_message(p, _template_message(name="dev_pa_reminder_clean"))
+    assert [s["template"]["name"] for s in sent] == ["dev_pa_reminder_clean"] * 2
+
+
+def test_send_message_without_a_prefix_sends_the_name_as_given() -> None:
+    p, sent = _provider(_template("reminder_clean", "APPROVED"), prefix="")
+    _send_message(p, _template_message())
+    assert sent[0]["template"]["name"] == "reminder_clean"
+
+
+def test_send_message_strips_newlines_from_text_parameters_only() -> None:
+    p, sent = _provider(_template("dev_pa_reminder_clean", "APPROVED"))
+    components = [
+        {
+            "type": "header",
+            "parameters": [{"type": "text", "text": "line one\nline two"}],
+        },
+        {
+            "type": "body",
+            "parameters": [
+                {"type": "text", "text": "a\r\nb"},
+                {"type": "text", "text": 42},
+                {"type": "currency", "currency": {"code": "USD", "amount_1000": 1}},
+            ],
+        },
+        {
+            "type": "button",
+            "sub_type": "quick_reply",
+            "index": 0,
+            "parameters": [{"type": "payload", "payload": "keep\nas is"}],
+        },
+    ]
+    _send_message(p, _template_message(components=components))
+    sent_components = sent[0]["template"]["components"]
+    assert sent_components[0]["parameters"] == [
+        {"type": "text", "text": "line one line two"}
+    ]
+    assert sent_components[1]["parameters"] == [
+        {"type": "text", "text": "a  b"},
+        {"type": "text", "text": "42"},
+        {"type": "currency", "currency": {"code": "USD", "amount_1000": 1}},
+    ]
+    assert sent_components[2] == components[2]
+    # The caller's payload is not changed in place.
+    assert components[0]["parameters"][0]["text"] == "line one\nline two"
+
+
+def test_send_message_keeps_the_rest_of_the_template_and_pins_the_envelope() -> None:
+    p, sent = _provider(_template("dev_pa_reminder_clean", "APPROVED"))
+    message = _template_message()
+    message.payload["to"] = "+15555550199"
+    message.payload["template"]["language"]["policy"] = "deterministic"
+    _send_message(p, message)
+    assert sent == [
+        {
+            "messaging_product": "whatsapp",
+            "to": PHONE,
+            "type": "template",
+            "template": {
+                "name": "dev_pa_reminder_clean",
+                "language": {"code": "es_MX", "policy": "deterministic"},
+                "components": [],
+            },
+        }
+    ]
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {},
+        {"template": "reminder_clean"},
+        {"template": {"language": {"code": "es_MX"}}},
+        {"template": {"name": "", "language": {"code": "es_MX"}}},
+        {"template": {"name": "reminder_clean"}},
+        {"template": {"name": "reminder_clean", "language": "es_MX"}},
+    ],
+)
+def test_send_message_refuses_a_template_without_a_name_or_language(
+    payload: dict,
+) -> None:
+    p, sent = _provider(_template("dev_pa_reminder_clean", "APPROVED"))
+    with pytest.raises(ValueError, match='a "template" message needs'):
+        _send_message(p, OutboundMessage(type="template", payload=payload))
+    assert sent == []
+    p._client.list_whatsapp_message_templates.assert_not_called()
+
+
+def test_a_scheduled_template_message_that_is_pending_is_not_sent() -> None:
+    """The scheduler Lambda's direct message path goes through
+    EventContext.send_message, which now refuses it like send_template."""
+    p, sent = _provider(_template("dev_pa_reminder_clean", "PENDING"))
+    ctx, memory = _event_context(p)
+    with pytest.raises(TemplateNotApprovedError):
+        asyncio.run(ctx.send_message(PHONE, _template_message()))
+    assert sent == []
+    memory.log_assistant_message.assert_not_awaited()
 
 
 # ── personal-assistant's reminder, end to end ────────────────────────────────

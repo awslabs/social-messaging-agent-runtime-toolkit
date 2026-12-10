@@ -109,6 +109,12 @@ class OutboundMessage:
     ``type`` maps to the WhatsApp API message type (e.g. ``"text"``,
     ``"interactive"``, ``"template"``, ``"image"``).  ``payload`` holds the
     type-specific fields merged into the final API request body.
+
+    A ``"template"`` message (``payload["template"]`` with ``name``,
+    ``language.code`` and ``components``) is sent like ``send_template``: the
+    name gets the stack's template prefix unless it already starts with it,
+    text parameters lose their newlines, and a template Meta has not approved
+    raises ``TemplateNotApprovedError`` with nothing sent.
     """
 
     type: str

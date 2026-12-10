@@ -94,6 +94,24 @@ _ENVELOPE_KEYS = frozenset({"messaging_product", "recipient_type", "to", "type"}
 _MEDIA_UPLOAD_ROOTS = ("voice", "images")
 
 
+def _sanitize_text_parameters(component: object) -> object:
+    """Copy of a template component with its text parameters made newline-free,
+    as send_template makes them. Anything else is returned as it is."""
+    if not isinstance(component, dict) or not isinstance(
+        component.get("parameters"), list
+    ):
+        return component
+    return {
+        **component,
+        "parameters": [
+            {**p, "text": sanitize_template_param(p["text"])}
+            if isinstance(p, dict) and p.get("type") == "text" and "text" in p
+            else p
+            for p in component["parameters"]
+        ],
+    }
+
+
 class EUMSocialProvider(MessageProvider):
     """MessageProvider backed by AWS End User Messaging Social (socialmessaging)."""
 
@@ -239,6 +257,10 @@ class EUMSocialProvider(MessageProvider):
             "type": message.type,
             **{k: v for k, v in message.payload.items() if k not in _ENVELOPE_KEYS},
         }
+        # A template goes through the same steps as send_template: the stack's
+        # prefix, the approval check and newline-free text parameters.
+        if message.type == "template":
+            payload["template"] = await self._checked_template(payload.get("template"))
         return await asyncio.to_thread(self._send_raw, payload)
 
     async def send_template(
@@ -306,6 +328,40 @@ class EUMSocialProvider(MessageProvider):
             },
         }
         return await asyncio.to_thread(self._send_raw, payload)
+
+    async def _checked_template(self, template: object) -> dict:
+        """Return the ``template`` object of a ``"template"`` OutboundMessage
+        as send_template would send it, or raise as send_template does.
+
+        ``template`` is in WhatsApp's shape (``name``, ``language.code``,
+        ``components``). The name gets the stack's prefix unless it already
+        starts with it, so a caller can name only the stack's own templates
+        and none gets the prefix twice. Text parameters lose their newlines.
+
+        Raises:
+            ValueError: no template name or language code, so nothing was sent.
+            TemplateNotApprovedError: as for send_template.
+        """
+        if not isinstance(template, dict):
+            raise ValueError('a "template" message needs payload["template"]')
+        name = template.get("name")
+        language = template.get("language")
+        code = language.get("code") if isinstance(language, dict) else None
+        if not isinstance(name, str) or not name:
+            raise ValueError('a "template" message needs payload["template"]["name"]')
+        if not isinstance(code, str) or not code:
+            raise ValueError(
+                'a "template" message needs payload["template"]["language"]["code"]'
+            )
+        prefix = self._template_prefix
+        full_name = name if not prefix or name.startswith(prefix) else prefix + name
+        await asyncio.to_thread(self._require_approved, full_name, code)
+        checked = {**template, "name": full_name}
+        if isinstance(template.get("components"), list):
+            checked["components"] = [
+                _sanitize_text_parameters(c) for c in template["components"]
+            ]
+        return checked
 
     async def send_typing(self, to: str, message_id: str) -> None:  # noqa: ARG002
         """Send a read receipt and typing indicator. Silently ignores failures."""
