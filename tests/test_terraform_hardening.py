@@ -3725,6 +3725,127 @@ def test_admin_console_reads_only_api_keys_and_usage_plans():
     )
 
 
+_THIS_ACCOUNT = "${data.aws_caller_identity.current.account_id}"
+
+# Actions and resources of the backend role's statements that the routes in
+# backend/routes/ bound (issue #284). The region stays a wildcard: the console
+# manages stacks in other regions.
+_ADMIN_BACKEND_GRANTS = {
+    # settings.py get_item/put_item, stacks.py update_item; SettingsQuery
+    # keeps the Query the health-probe counters need.
+    "Settings": (
+        ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem"],
+        "[aws_dynamodb_table.settings.arn]",
+    ),
+    # state.py scans a stack's state table and deletes one item.
+    "StateTables": (
+        ["dynamodb:Scan", "dynamodb:DeleteItem"],
+        f'["arn:aws:dynamodb:*:{_THIS_ACCOUNT}:table/*-state"]',
+    ),
+    # bedrock-agentcore-control is an SDK client name, not an IAM prefix.
+    "AgentCore": (
+        ["bedrock-agentcore:GetAgentRuntime", "bedrock-agentcore:UpdateAgentRuntime"],
+        f'"arn:aws:bedrock-agentcore:*:{_THIS_ACCOUNT}:runtime/*"',
+    ),
+    # conversations.py lists actors, sessions and events and deletes events.
+    "AgentCoreMemory": (
+        [
+            "bedrock-agentcore:ListEvents",
+            "bedrock-agentcore:DeleteEvent",
+            "bedrock-agentcore:ListSessions",
+            "bedrock-agentcore:ListActors",
+        ],
+        f'"arn:aws:bedrock-agentcore:*:{_THIS_ACCOUNT}:memory/*"',
+    ),
+    # stacks.py reads a stack's agent build project only. BatchGetBuilds
+    # returns a build's plaintext environment variables.
+    "CodeBuild": (
+        ["codebuild:ListBuildsForProject", "codebuild:BatchGetBuilds"],
+        f'["arn:aws:codebuild:*:{_THIS_ACCOUNT}:project/*-agent-build", '
+        f'"arn:aws:codebuild:*:{_THIS_ACCOUNT}:project/*-agent-zip-build"]',
+    ),
+    "CloudWatchLogs": (
+        ["logs:FilterLogEvents"],
+        f'["arn:aws:logs:*:{_THIS_ACCOUNT}:log-group:/aws/lambda/*", '
+        f'"arn:aws:logs:*:{_THIS_ACCOUNT}:log-group:/aws/bedrock/*"]',
+    ),
+    # registry.py builds every key with _registry_key/_registry_prefix_for.
+    "RegistryReadWrite": (
+        ["s3:GetObject", "s3:PutObject"],
+        "[local.registry_object_arn]",
+    ),
+    "RegistryList": (["s3:ListBucket"], "[local.effective_registry_bucket_arn]"),
+}
+
+
+@pytest.mark.parametrize("sid", sorted(_ADMIN_BACKEND_GRANTS))
+def test_admin_console_backend_grants_only_what_its_routes_call(sid: str):
+    """Each statement grants the calls a route makes, on this account's resources.
+
+    A wider grant changes nothing an operator can do through the console, but
+    widens what the console's Lambda could reach if its code or a dependency
+    were compromised.
+    """
+    actions, resource = _ADMIN_BACKEND_GRANTS[sid]
+    tf = _code((ADMIN_API / "main.tf").read_text())
+    _gate, statement = _statement(tf, sid)
+    assert re.findall(r'"([^"]+)"', _assigned(statement, "Action")) == actions
+    assert re.sub(r"\s+", " ", _assigned(statement, "Resource")) == resource
+
+
+def test_admin_console_backend_names_no_sdk_client_as_an_iam_prefix():
+    """``bedrock-agentcore-control:*`` entries grant nothing and mislead a reader."""
+    tf = _code((ADMIN_API / "main.tf").read_text())
+    assert "bedrock-agentcore-control:" not in tf
+
+
+def test_admin_console_passes_the_runtime_role_only_to_agentcore():
+    """Restart runtime and Nuclear reset pass the runtime's role back to
+    UpdateAgentRuntime (``backend/routes/ops.py``), whose PassRole the Service
+    Authorization Reference keys on ``iam:PassedToService``."""
+    tf = _code((ADMIN_API / "main.tf").read_text())
+    _gate, statement = _statement(tf, "PassRoleForRuntime")
+    assert _assigned(statement, "Action") == '["iam:PassRole"]'
+    assert _assigned(statement, "Resource") == (
+        f'"arn:aws:iam::{_THIS_ACCOUNT}:role/*-agentcore-runtime"'
+    )
+    assert re.sub(r"\s+", " ", _assigned(statement, "Condition")) == (
+        '{ StringEquals = { "iam:PassedToService" = '
+        '"bedrock-agentcore.amazonaws.com" } }'
+    )
+
+
+def test_admin_console_registry_grants_stay_under_the_shared_bucket_prefix():
+    """With ``shared_runtime_bucket`` set, the registry lives under
+    ``admin/registry/`` of a bucket that also holds the stacks' conversation
+    logs, audit trails and media, so the role reads, writes and lists only
+    under that prefix. The per-admin bucket holds only the registry and its
+    own access logs."""
+    tf = _code((ADMIN_API / "main.tf").read_text())
+    locals_ = _block(tf, "locals")
+    assert _assigned(locals_, "registry_object_arn") == (
+        'local.use_shared_registry ? "${local.effective_registry_bucket_arn}/'
+        '${local.registry_prefix}/*" : "${local.effective_registry_bucket_arn}/*"'
+    )
+    assert _assigned(locals_, "registry_list_condition") == (
+        '{ StringLike = { "s3:prefix" = ["${local.registry_prefix}/*"] } }'
+    )
+    policy = _block(tf, 'resource "aws_iam_role_policy" "backend"')
+    # RegistryList takes the condition only when the shared bucket is set.
+    listing = re.split(r'Sid\s*=\s*"RegistryList"', policy, maxsplit=1)[-1]
+    listing = re.split(r"\bSid\s*=", listing, maxsplit=1)[0]
+    assert re.search(
+        r"\{\s*for k, v in \{\s*Condition = local\.registry_list_condition\s*\}"
+        r"\s*:\s*k => v if local\.use_shared_registry\s*\}",
+        listing,
+    ), listing
+    assert sorted(re.findall(r'"s3:[^"]*"', policy)) == [
+        '"s3:GetObject"',
+        '"s3:ListBucket"',
+        '"s3:PutObject"',
+    ], "the admin API policy grants S3 actions outside the registry statements"
+
+
 def _statements(block: str) -> list[str]:
     """Every policy statement in *block* that has a Sid, braces included."""
     return [
