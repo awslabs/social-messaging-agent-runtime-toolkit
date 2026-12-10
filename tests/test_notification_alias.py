@@ -133,6 +133,31 @@ def test_a_send_with_the_right_grant_goes_out(kms, provider, op):
     assert _sends(provider) == 1
 
 
+def test_a_refused_template_with_the_right_grant_is_a_handled_400(
+    kms, provider, caplog
+):
+    """Through the alias a send passes the grant first, and the provider can
+    still refuse the template. That is final, so it is returned, as it is for
+    an unqualified invocation: the runtime calls ``notify`` asynchronously, and
+    a raise would have Lambda retry a send that will be refused again."""
+    from socialagent.providers import TemplateNotApprovedError
+
+    provider.send_template = AsyncMock(
+        side_effect=TemplateNotApprovedError("reminder_clean", "es_MX", "PENDING")
+    )
+    with caplog.at_level(logging.DEBUG, logger=LOGGER):
+        result = _handler(provider)(_event("send_template", _grant(kms)), ALIAS)
+    assert result["statusCode"] == 400
+    for part in ("reminder_clean", "es_MX", "PENDING"):
+        assert part in result["body"]
+    # Looked up once and not tried again in the handler.
+    assert provider.send_template.await_count == 1
+    assert _sends(provider) == 1
+    (warning,) = _records(caplog, logging.WARNING)
+    assert "send_template" in warning.getMessage()
+    assert "not retried" in warning.getMessage()
+
+
 def test_a_legacy_mexican_mobile_phone_matches_its_grant(kms, provider):
     event = _event("send_text", _grant(kms))
     event["data"]["phone"] = "+5215555550100"
