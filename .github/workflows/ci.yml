@@ -160,8 +160,9 @@ jobs:
         run: terraform fmt -check -recursive
       # tf-validate inits all three roots with -backend=false and an isolated
       # TF_DATA_DIR, so no AWS credentials and no remote state are involved, and
-      # runs infra-terraform/tftest/ (terraform test, mocked providers, plan
-      # only), which needs Terraform 1.11 or later (override_during).
+      # runs infra-terraform/tftest/ and the console's tftest/ (terraform test,
+      # mocked providers, plan only), which needs Terraform 1.11 or later
+      # (override_during).
       - name: validate
         run: make tf-validate
       # The Python test jobs have no terraform binary, so the tests that need

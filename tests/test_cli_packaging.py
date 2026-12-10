@@ -444,7 +444,7 @@ def test_wheel_leaves_out_what_a_deployers_terraform_dir_holds(tmp_path: Path):
 def test_archives_without_terraform_still_build_the_sdk(tmp_path: Path, archive: str):
     """The Lambda layer and template-sync builds run `pip install .` on a tree without infra-terraform/.
 
-    That is why the wheel takes infra-terraform/ through an only-include: a
+    Nor the admin console. That is why the wheel takes both through an only-include: a
     force-include whose source is missing aborts the build, and these archives
     (packaging.tf, modules/templates) leave the Terraform out. Each tree here
     holds what its archive holds.
@@ -470,9 +470,146 @@ def test_archives_without_terraform_still_build_the_sdk(tmp_path: Path, archive:
             )
     assert not (src / "infra-terraform").exists()
 
+    assert not (src / "socialagent-admin-console").exists()
+
     names = zipfile.ZipFile(_build_wheel(src, tmp_path / "out")).namelist()
     assert "socialagent/cli/__init__.py" in names
-    assert not [n for n in names if n.startswith(_TF_IN_WHEEL)]
+    assert not [n for n in names if n.startswith((_TF_IN_WHEEL, _CONSOLE_IN_WHEEL))]
+
+
+# ── The admin console in the wheel ────────────────────────────────────────────
+
+_CONSOLE_IN_WHEEL = "socialagent/cli/_assets/console/"
+_CONSOLE = REPO_ROOT / "socialagent-admin-console"
+
+# Leftovers a deployer's console holds, none of which may ship: npm's and
+# Terraform's writes, account-specific inputs, the backend's and UI's tests.
+_CONSOLE_LEFTOVERS = [
+    "node_modules/vite/index.js",
+    "dist/index.html",
+    "coverage/index.html",
+    "test/app.test.tsx",
+    "vitest.config.ts",
+    ".env.local",
+    "backend/tests/unit/test_auth.py",
+    "backend/requirements-dev.txt",
+    "backend/pytest.ini",
+    "backend/__pycache__/handler.cpython-312.pyc",
+    "backend/.pytest_cache/v/cache/nodeids",
+    "backend/.env",
+    "infra-terraform/.terraform/providers/registry/aws/provider-binary",
+    "infra-terraform/.terraform.lock.hcl",
+    "infra-terraform/terraform.tfstate",
+    "infra-terraform/envs/backend-dev.hcl",
+    "infra-terraform/envs/dev.tfvars",
+    "infra-terraform/tftest/backend_dir.tftest.hcl",
+    "infra-terraform/modules/api/.build/backend.zip",
+    "infra-terraform/modules/api/.build/package/handler.py",
+]
+
+
+def _wheel_console(wheel: Path) -> list[str]:
+    return sorted(
+        n[len(_CONSOLE_IN_WHEEL) :]
+        for n in zipfile.ZipFile(wheel).namelist()
+        if n.startswith(_CONSOLE_IN_WHEEL)
+    )
+
+
+@pytest.mark.slow
+def test_wheel_ships_the_admin_console(built_wheel: Path):
+    """Its Terraform, the backend and the UI source, and none of the tests or envs.
+
+    ``socialagent console deploy`` copies this tree and runs Terraform and npm
+    in the copy, so a file missing here fails only for pip-installed users.
+    """
+    from socialagent.cli import console_cmd
+
+    shipped = _wheel_console(built_wheel)
+    for required in (
+        "infra-terraform/main.tf",
+        "infra-terraform/variables.tf",
+        "infra-terraform/modules/api/main.tf",
+        "infra-terraform/modules/auth/main.tf",
+        "infra-terraform/modules/frontend/main.tf",
+        "backend/handler.py",
+        "backend/requirements.txt",
+        "package.json",
+        "package-lock.json",
+        "index.html",
+        "tsconfig.json",
+        "vite.config.ts",
+    ):
+        assert required in shipped, required
+    assert any(f.startswith("backend/routes/") for f in shipped)
+    assert any(f.startswith("backend/shared/") for f in shipped)
+    assert any(f.startswith("src/") for f in shipped)
+    assert not [
+        f
+        for f in shipped
+        if f.startswith(
+            (
+                "node_modules/",
+                "dist/",
+                "test/",
+                "backend/tests/",
+                "infra-terraform/envs/",
+                "infra-terraform/tftest/",
+            )
+        )
+        or "/.terraform/" in f
+        or f.endswith((".tfvars", ".tfstate", "requirements-dev.txt"))
+    ]
+    # The managed copy's filter agrees with the wheel's, file for file.
+    assert shipped == console_cmd.console_files(_CONSOLE)
+
+
+@pytest.mark.slow
+def test_wheel_leaves_out_what_a_deployers_console_holds(tmp_path: Path):
+    """Built from a console full of leftovers, and without the repo .gitignore.
+
+    As for the stack's Terraform: hatchling drops gitignored files, so only a
+    build without the .gitignore shows that the wheel's own `exclude` holds.
+    """
+    from socialagent.cli import console_cmd
+
+    src = tmp_path / "src-tree"
+    src.mkdir()
+    root_files, trees = _layer_archive()
+    for name in root_files:
+        if name != ".gitignore":
+            (src / name).write_bytes((REPO_ROOT / name).read_bytes())
+    for tree in trees:
+        shutil.copytree(
+            REPO_ROOT / tree,
+            src / tree,
+            ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+        )
+    console = src / "socialagent-admin-console"
+    for entry in console_cmd.CONSOLE_ENTRIES:
+        source = _CONSOLE / entry
+        if source.is_dir():
+            shutil.copytree(
+                source,
+                console / entry,
+                ignore=shutil.ignore_patterns(
+                    "__pycache__", ".pytest_cache", ".terraform", ".build", "*.pyc"
+                ),
+            )
+        else:
+            console.mkdir(exist_ok=True)
+            (console / entry).write_bytes(source.read_bytes())
+    for rel in _CONSOLE_LEFTOVERS:
+        (console / rel).parent.mkdir(parents=True, exist_ok=True)
+        (console / rel).write_text("leftover\n")
+    expected = console_cmd.console_files(console)
+
+    shipped = _wheel_console(_build_wheel(src, tmp_path / "out"))
+    assert not set(_CONSOLE_LEFTOVERS) & set(shipped), sorted(
+        set(_CONSOLE_LEFTOVERS) & set(shipped)
+    )
+    assert shipped == expected
+    assert "backend/handler.py" in shipped and "package-lock.json" in shipped
 
 
 @pytest.mark.slow
@@ -547,6 +684,81 @@ def test_pip_installed_cli_runs_its_own_terraform(installed_cli: Path, tmp_path:
     for step in (["init", "-backend=false", "-input=false"], ["validate"]):
         ran = subprocess.run(
             [terraform, f"-chdir={copy / 'bootstrap'}", *step],
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        assert ran.returncode == 0, ran.stdout + ran.stderr
+
+
+@pytest.mark.slow
+def test_pip_installed_cli_runs_its_own_console(installed_cli: Path, tmp_path: Path):
+    """With no checkout, ``socialagent console`` runs the copy of the console it ships.
+
+    Through ``console plan`` with a fake runner: nothing here runs Terraform or
+    reaches AWS. The copy's Terraform then validates on its own, with the
+    backend_dir it is given.
+    """
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / "socialagent.console.dev.yaml").write_text(
+        textwrap.dedent(
+            """\
+            project_name: smart-admin
+            environment: dev
+            aws_region: us-east-1
+            admin_emails: [you@example.com]
+            shared_runtime_bucket: socialagent-runtime-123456789012
+            state:
+              bucket: socialagent-terraform-state-123456789012-dev
+            """
+        )
+    )
+    script = textwrap.dedent(
+        """
+        import argparse
+        from socialagent.cli import console_cmd
+        from socialagent.cli._runner import Result
+
+        calls = []
+        def runner(cmd, **kw):
+            calls.append([str(c) for c in cmd])
+            return Result(0)
+        console_cmd.plan(argparse.Namespace(env="dev", tf_dir=""), runner=runner)
+        for cmd in calls:
+            print(" ".join(cmd))
+        """
+    )
+    ran = subprocess.run(
+        [str(installed_cli / "python"), "-c", script],
+        cwd=work,
+        capture_output=True,
+        text=True,
+    )
+    assert ran.returncode == 0, ran.stderr
+    copy = work.resolve() / ".socialagent" / "console"
+    for rel in (
+        "infra-terraform/main.tf",
+        "backend/handler.py",
+        "package-lock.json",
+        "src",
+    ):
+        assert (copy / rel).exists(), rel
+    assert not (copy / "backend" / "tests").exists()
+    assert "Admin console: this CLI's copy, written to" in ran.stderr
+    init, plan = [
+        line for line in ran.stdout.splitlines() if line.startswith("terraform ")
+    ]
+    assert init.startswith(f"terraform -chdir={copy / 'infra-terraform'} init")
+    assert f"backend_dir={copy / 'backend'}" in plan
+
+    terraform = shutil.which("terraform")
+    if terraform is None:
+        pytest.skip("terraform is not on PATH; the console copy was not validated")
+    env = {**os.environ, "TF_DATA_DIR": str(tmp_path / "tf-data")}
+    for step in (["init", "-backend=false", "-input=false"], ["validate"]):
+        ran = subprocess.run(
+            [terraform, f"-chdir={copy / 'infra-terraform'}", *step],
             env=env,
             capture_output=True,
             text=True,

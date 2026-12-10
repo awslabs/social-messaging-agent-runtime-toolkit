@@ -165,8 +165,8 @@ tf-validate-roots: ## Validate the three Terraform roots without the mocked plan
 	TF_DATA_DIR=$(TF_VALIDATE_DIR)/console terraform -chdir=$(UI_DIR)/infra-terraform init -backend=false -input=false >/dev/null
 	TF_DATA_DIR=$(TF_VALIDATE_DIR)/console terraform -chdir=$(UI_DIR)/infra-terraform validate
 
-tf-validate: tf-validate-roots ## Validate Terraform configuration (all three roots) and run the stack's mocked plan tests, no AWS needed
-	@# Plans the stack with mocked providers (no credentials, no state), in the
+tf-validate: tf-validate-roots ## Validate Terraform configuration (all three roots) and run the stack's and the console's mocked plan tests, no AWS needed
+	@# Plans the stack and the console with mocked providers (no credentials, no state), in the
 	@# data directory tf-validate-roots initialised. Needs Terraform 1.11 or
 	@# later, for override_during, which is also why the files sit in tftest/
 	@# and not in the tests/ that init and validate parse.
@@ -174,6 +174,8 @@ tf-validate: tf-validate-roots ## Validate Terraform configuration (all three ro
 	@# own (`module { source = ... }`), which a plain init does not.
 	TF_DATA_DIR=$(TF_VALIDATE_DIR)/stack terraform -chdir=$(TF_DIR) init -backend=false -input=false -test-directory=tftest >/dev/null
 	TF_DATA_DIR=$(TF_VALIDATE_DIR)/stack terraform -chdir=$(TF_DIR) test -test-directory=tftest
+	TF_DATA_DIR=$(TF_VALIDATE_DIR)/console terraform -chdir=$(UI_DIR)/infra-terraform init -backend=false -input=false -test-directory=tftest >/dev/null
+	TF_DATA_DIR=$(TF_VALIDATE_DIR)/console terraform -chdir=$(UI_DIR)/infra-terraform test -test-directory=tftest
 
 e2e: ## Run E2E tests against a deployed stack (ENV=<project>-<env>)
 	cd $(PROJECT_DIR) && uv run python ../../scripts/e2e_test.py --env $(STAGE_OF)
