@@ -938,6 +938,12 @@ def test_marker_notice_follows_the_default_of_the_terraform_it_deploys(checkout)
     assert _deploy.DEPLOYMENT_METRICS_VARIABLE not in variables.read_text()
     assert _deploy.deployment_metrics_enabled(config, tf) is False
 
+    # Moving the declaration to another *.tf file in tf_dir still works.
+    (tf / "metrics_vars.tf").write_text(
+        'variable "enable_deployment_metrics" {\n  type = bool\n  default = true\n}\n'
+    )
+    assert _deploy.deployment_metrics_enabled(config, tf) is True
+
 
 def test_a_trailing_comment_on_the_default_does_not_silence_the_notice(checkout):
     """A comment after ``default = true`` must not read as part of the value:
@@ -1027,22 +1033,22 @@ def test_a_default_that_does_not_read_as_false_still_gets_the_notice(
     assert _deploy.deployment_metrics_enabled(config, tf) is enabled
 
 
-# The files that tell a deployer about the counter and how to turn it off.
-_METRICS_DOCS = (
-    "README.md",
-    "infra-terraform/README.md",
-    "docs/getting-started.md",
-    "docs/configuration.md",
-)
+# The files that tell a deployer about the counter and the exact form each uses.
+_METRICS_DOCS = {
+    "README.md": "> terraform:\n>   enable_deployment_metrics: false",
+    "infra-terraform/README.md": "terraform:\n  enable_deployment_metrics: false",
+    "docs/getting-started.md": "terraform:\n  enable_deployment_metrics: false",
+    "docs/configuration.md": "| `enable_deployment_metrics` | `true` |",
+}
 
 
 def test_every_doc_names_the_real_opt_out_variable():
-    """The key the docs tell a deployer to set is a variable in variables.tf,
+    """The key the docs tell a deployer to set is a variable in tf_dir,
     with the default the notice relies on, and one the YAML schema accepts
     under `terraform:`."""
     key = _deploy.DEPLOYMENT_METRICS_VARIABLE
     tf = REPO_ROOT / "infra-terraform"
-    assert key in _tfvars.terraform_variables(tf), f"{key} is not in variables.tf"
+    assert key in _tfvars.terraform_variables(tf), f"{key} is not in {tf}"
     assert _tfvars.variable_default(tf, key) == "true"
     config = {
         "schema_version": 3,
@@ -1052,8 +1058,10 @@ def test_every_doc_names_the_real_opt_out_variable():
         "terraform": {key: False},
     }
     assert _schema.validate(config) == [], "the schema refuses the opt-out key"
-    for doc in _METRICS_DOCS:
-        assert key in (REPO_ROOT / doc).read_text(), f"{doc} does not name {key}"
+    for doc, form in _METRICS_DOCS.items():
+        text = (REPO_ROOT / doc).read_text(encoding="utf-8")
+        assert key in text, f"{doc} does not name {key}"
+        assert form in text, f"{doc} does not show {form!r}"
     # The CLI's own notice names the same key, so a rename cannot leave it behind.
     assert key in OPT_OUT_KEY
 
