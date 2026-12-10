@@ -194,6 +194,30 @@ def test_init_lists_every_registered_blueprint(ws, env):
     assert "minimal (default)" in r.stdout
 
 
+def test_offline_commands_under_ascii_locale(ws, env):
+    env.update(
+        LC_ALL="C",
+        PYTHONUTF8="0",
+        PYTHONCOERCECLOCALE="0",
+        PYTHONIOENCODING="ascii:surrogateescape",
+    )
+    listed = run("init", "--list-blueprints", cwd=ws, env=env)
+    assert listed.returncode == 0, listed.stderr
+    for blueprint in _BLUEPRINT_NAMES:
+        assert blueprint in listed.stdout
+        project = _scaffold(ws, env, blueprint)
+        assert (project / "socialagent.dev.yaml").is_file()
+
+    minimal = ws / "bot-minimal"
+    for args in (
+        ("config", "show"),
+        ("config", "tfvars", "--tf-dir", str(REPO_ROOT / "infra-terraform")),
+        ("recipe", "add", "rich-messages"),
+    ):
+        result = run(*args, cwd=minimal, env=env)
+        assert result.returncode == 0, result.stderr
+
+
 @pytest.mark.parametrize("blueprint", _BLUEPRINT_NAMES)
 def test_init_scaffolds_standalone_project(ws, env, blueprint):
     project = _scaffold(ws, env, blueprint)

@@ -51,7 +51,7 @@ def _load_all() -> dict[str, Skill]:
     if not d.is_dir():
         return {}
     return {
-        (meta := _parse(f.read_text()))[0].get("name", f.stem): Skill(
+        (meta := _parse(f.read_text(encoding="utf-8")))[0].get("name", f.stem): Skill(
             name=meta[0].get("name", f.stem),
             description=meta[0].get("description", ""),
             content=meta[1],
