@@ -62,7 +62,7 @@ Recipe `tool.py` files run agent-side and may import only from `socialagent_runt
 │       ├── __init__.py          # Subcommand registration + dispatch
 │       ├── init.py              # socialagent init — scaffold a project
 │       ├── recipe_cmd.py        # socialagent recipe add / socialagent recipe list
-│       ├── config_cmd.py        # socialagent config init/sync/show
+│       ├── config_cmd.py        # socialagent config init/sync/show/import
 │       ├── config_file.py       # socialagent.<env>.yaml helpers
 │       ├── dev.py               # socialagent dev (local REPL)
 │       ├── templates.py         # socialagent templates sync
@@ -122,6 +122,7 @@ socialagent recipe list                 # list available recipes with descriptio
 socialagent templates sync [--env]      # reads phone id / prefix / region from the YAML
 socialagent templates validate [--env]  # local Meta-rejection checks; sync runs them first
 socialagent config init|sync|show|tfvars [--env]
+socialagent config import --from-stack [--env] [--workspace] [--force]
 socialagent bootstrap [--env]           # create (or reuse) the Terraform state backend
 socialagent deploy [--env] [--plan] [--yes]
 socialagent destroy [--env] [--yes]
