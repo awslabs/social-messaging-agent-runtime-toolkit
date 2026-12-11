@@ -38,6 +38,7 @@ from socialagent.memory.writer import SocialAgentMemoryWriter
 from socialagent.providers import MessageProvider
 from socialagent.scheduler.eventbridge import cancel_schedule, schedule_operation
 from socialagent.state.table import SocialAgentState
+from socialagent.state.window import is_in_window
 from socialagent.templates.registry import TemplateRegistry
 from socialagent.types import OutboundMessage
 from socialagent.utils.phone import mask_phone
@@ -167,6 +168,9 @@ class EventContext:
         self._region = config.region if config else "us-east-1"
         self._gap_seconds = (
             config.outbound_gap_seconds if config else OUTBOUND_GAP_SECONDS
+        )
+        self._meta_phone_number_id = (
+            config.meta_phone_number_id.strip() if config else ""
         )
 
     async def send_template(
@@ -307,6 +311,20 @@ class EventContext:
             schedule_id=schedule_id,
             prefix=self._sched_prefix,
             region=self._region,
+        )
+
+    async def in_window(self, phone: str) -> bool:
+        """Whether *phone* is likely inside WhatsApp's 24-hour customer-service window.
+
+        Reads the last non-reaction inbound timestamp recorded by the webhook
+        in the shared state table and returns ``False`` when no record exists,
+        ``features.state_table`` is disabled, the stack's configured Meta
+        ``phone_number_id`` changed, or fewer than five minutes remain.
+        """
+        return await is_in_window(
+            self.state,
+            phone,
+            phone_number_id=self._meta_phone_number_id,
         )
 
 

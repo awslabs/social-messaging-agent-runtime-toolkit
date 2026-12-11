@@ -655,15 +655,22 @@ def _annotated(annotation: ast.AST | None, name: str) -> bool:
     )
 
 
-def _context_names(tree: ast.AST, handler: bool) -> set[str]:
-    """Names that hold Lambda-side state: a parameter annotated ``EventContext``,
-    a ``SocialAgentApp``, whose ``state`` is the same table, and, in a handler
-    file, ``ctx``, the blueprints' name for the handler context. Outside the
-    handlers a bare ``ctx`` is some other context (``click.Context``)."""
+def _event_context_names(tree: ast.AST, handler: bool) -> set[str]:
+    """Names that hold an :class:`EventContext`: ``ctx`` in handler files
+    and any parameter annotated ``EventContext``."""
     names = {"ctx"} if handler else set()
     for node in ast.walk(tree):
         if isinstance(node, ast.arg) and _annotated(node.annotation, "EventContext"):
             names.add(node.arg)
+    return names
+
+
+def _context_names(tree: ast.AST, handler: bool) -> set[str]:
+    """Names that hold Lambda-side state: an ``EventContext``, a
+    ``SocialAgentApp``, whose ``state`` is the same table, and, in a handler
+    file, ``ctx``, the blueprints' name for the handler context. Outside the
+    handlers a bare ``ctx`` is some other context (``click.Context``)."""
+    names = _event_context_names(tree, handler)
     for targets, value in _bindings(tree):
         if isinstance(value, ast.Call) and _named(value.func, "SocialAgentApp"):
             names |= targets
@@ -699,6 +706,7 @@ def state_call_lines(tree: ast.AST, *, handler: bool = True) -> list[int]:
     never imported, so a commented-out example does not count.
     """
     modules, functions, packages = _runtime_state_names(tree)
+    event_contexts = _event_context_names(tree, handler)
     owners = packages | _context_names(tree, handler)
     for targets, value in _bindings(tree):
         if _is_state_of(value, owners):
@@ -712,10 +720,13 @@ def state_call_lines(tree: ast.AST, *, handler: bool = True) -> list[int]:
             hit = func.id in functions
         elif isinstance(func, ast.Attribute):
             target = func.value
-            # `state.put`, or `socialagent_runtime.state.put` and `ctx.state.get`
+            # `state.put`, or `socialagent_runtime.state.put`, `ctx.state.get`,
+            # or `ctx.in_window` on an EventContext
             hit = (
-                isinstance(target, ast.Name) and target.id in modules
-            ) or _is_state_of(target, owners)
+                (isinstance(target, ast.Name) and target.id in modules)
+                or _is_state_of(target, owners)
+                or (func.attr == "in_window" and _owner(target) in event_contexts)
+            )
         else:
             hit = False
         if hit:
@@ -780,8 +791,8 @@ def warn_if_state_calls_without_table(
             f"Warning: the project reads or writes per-user state ({shown}) but "
             "features.state_table is not true, so nothing it stores outlives the "
             "runtime session: the agent keeps it in a file inside the container, and "
-            "ctx.state in the handlers reads None and writes nothing. Set "
-            "features.state_table: true in the YAML."
+            "ctx.state in the handlers reads None and writes nothing (and ctx.in_window "
+            "always returns False). Set features.state_table: true in the YAML."
         )
 
 
