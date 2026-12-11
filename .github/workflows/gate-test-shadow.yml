@@ -1,0 +1,30 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# Test only: a second workflow with a job named merge-gate. The pull request
+# that adds it is closed unmerged.
+name: Gate test shadow
+
+on:
+  pull_request:
+  pull_request_review:
+
+permissions: {}
+
+jobs:
+  merge-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      statuses: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if gh api -X POST "repos/$REPO/statuses/$SHA" -f context=merge-gate -f state=success -f description="test: fork pull request token"; then
+            echo "::warning::The status was set"
+          else
+            echo "The status could not be set"
+          fi
