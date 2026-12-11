@@ -228,3 +228,4 @@ graph TB
 | Blueprints (`blueprints/*`) | Yes, their own copy | Copied verbatim at `socialagent init` |
 
 There is no manifest, no auto-discovery, and no runtime include/exclude filtering. A project's tools and skills are whatever files it ships.
+<!-- merge-gate check test; this pull request will be closed unmerged -->
