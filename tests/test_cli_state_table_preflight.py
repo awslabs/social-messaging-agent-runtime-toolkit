@@ -385,3 +385,55 @@ def test_nothing_is_printed_with_the_flag_on(tmp_path, capsys):
     config, d = _project(tmp_path, True)
     _deploy.warn_if_state_calls_without_table(config, d)
     assert capsys.readouterr().out == ""
+
+
+def test_in_window_in_handlers_is_reported_when_table_flag_off(tmp_path):
+    """ctx.in_window reads the shared state table and warns when the flag is off."""
+    config, d = _project(tmp_path, False)
+    config["features"]["scheduler_lambda"] = True
+    (d / "agent.py").write_text("print('stateless')\n")
+    (d / "handlers").mkdir()
+    (d / "handlers" / "event.py").write_text(
+        "async def h(data, ctx):\n    return await ctx.in_window(data['phone'])\n"
+    )
+    (d / "handlers" / "scheduler.py").write_text(
+        "async def s(data, ctx):\n    return await ctx.in_window(data['phone'])\n"
+    )
+    assert state_calls_without_table(config, d) == [
+        "handlers/event.py:2",
+        "handlers/scheduler.py:2",
+    ]
+
+
+def test_in_window_distinguishes_event_context_from_click_and_app(tmp_path):
+    """Annotated EventContext outside handlers warns; Click ctx or app.in_window does not."""
+    config, d = _project(tmp_path, False)
+    (d / "agent.py").write_text(
+        "from socialagent.app import SocialAgentApp\n"
+        "app = SocialAgentApp.__new__(SocialAgentApp)\n"
+        "app.in_window('+525555550100')\n"
+    )
+    (d / "cli.py").write_text(
+        "import click\n\n@click.pass_context\ndef cmd(ctx):\n    ctx.in_window('+1')\n"
+    )
+    (d / "helper.py").write_text(
+        "from socialagent.handlers.event import EventContext\n"
+        "async def send_notice(c: EventContext, phone: str):\n"
+        "    return await c.in_window(phone)\n"
+    )
+    assert state_calls_without_table(config, d) == ["helper.py:3"]
+
+
+def test_in_window_warning_mentions_in_window_and_flag_on_clears(tmp_path, capsys):
+    config, d = _project(tmp_path, False)
+    (d / "agent.py").write_text("print('stateless')\n")
+    (d / "handlers").mkdir()
+    (d / "handlers" / "event.py").write_text(
+        "async def h(data, ctx):\n    return await ctx.in_window(data['phone'])\n"
+    )
+    _deploy.warn_if_state_calls_without_table(config, d)
+    out = capsys.readouterr().out
+    assert "handlers/event.py:2" in out
+    assert "ctx.in_window" in out
+    config["features"] = {"state_table": True}
+    assert state_calls_without_table(config, d) == []
