@@ -14,3 +14,4 @@
 - [ ] Docs match the change (`AGENTS.md`, `docs/`, `README.md`, and the three blueprint copies of `docs/building-with-socialagent.md`), or the description says what is left stale
 
 By submitting this pull request, I confirm that you can use, modify, copy, and redistribute this contribution, under the terms of your choice.
+<!-- merge-gate check test, step L2 -->
