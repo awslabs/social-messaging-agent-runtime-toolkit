@@ -22,25 +22,19 @@
       "Resource": "arn:<partition>:iam::<account-id>:policy/<environment>-<project-name>-agentcore-stack-denies"
     },
     {
-      "Sid": "WebhookEventInvokeConfig",
+      "Sid": "InvokeConfig",
       "Effect": "Allow",
       "Action": [
         "lambda:PutFunctionEventInvokeConfig", "lambda:GetFunctionEventInvokeConfig",
         "lambda:UpdateFunctionEventInvokeConfig", "lambda:DeleteFunctionEventInvokeConfig"
       ],
-      "Resource": "arn:<partition>:lambda:<region>:<account-id>:function:<environment>-<project-name>-webhook"
+      "Resource": [
+        "arn:<partition>:lambda:<region>:<account-id>:function:<environment>-<project-name>-webhook",
+        "arn:<partition>:lambda:<region>:<account-id>:function:<environment>-<project-name>-scheduler"
+      ]
     },
     {
-      "Sid": "SchedulerEventInvokeConfig",
-      "Effect": "Allow",
-      "Action": [
-        "lambda:PutFunctionEventInvokeConfig", "lambda:GetFunctionEventInvokeConfig",
-        "lambda:UpdateFunctionEventInvokeConfig", "lambda:DeleteFunctionEventInvokeConfig"
-      ],
-      "Resource": "arn:<partition>:lambda:<region>:<account-id>:function:<environment>-<project-name>-scheduler"
-    },
-    {
-      "Sid": "NotificationRuntimeAlias",
+      "Sid": "RuntimeAlias",
       "Effect": "Allow",
       "Action": [
         "lambda:CreateAlias", "lambda:GetAlias", "lambda:UpdateAlias", "lambda:DeleteAlias"
@@ -69,7 +63,7 @@
       "Resource": "arn:aws:apigateway:*::*"
     },
     {
-      "Sid": "DeploymentMetricsStack",
+      "Sid": "MetricsStack",
       "Effect": "Allow",
       "Action": [
         "cloudformation:CreateStack", "cloudformation:DeleteStack",
@@ -79,7 +73,7 @@
       "Resource": "arn:aws:cloudformation:*:*:stack/*-deployment-metrics/*"
     },
     {
-      "Sid": "DeploymentMetricsParameter",
+      "Sid": "MetricsParam",
       "Effect": "Allow",
       "Action": [
         "ssm:PutParameter", "ssm:DeleteParameter",
