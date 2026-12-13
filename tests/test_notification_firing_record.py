@@ -31,7 +31,8 @@ import pytest
 from botocore.exceptions import ClientError
 from moto import mock_aws
 
-from socialagent.config import SocialAgentConfig
+from socialagent.config import ScheduleOpConfig, SocialAgentConfig
+from socialagent.handlers import notification
 from socialagent.handlers.event import EventContext
 from socialagent.handlers.notification import make_notification_handler
 from socialagent.handlers.scheduled import firing_record_key
@@ -498,9 +499,36 @@ def test_an_agent_schedule_without_the_scheduler_lambda_sends_once(
     monkeypatch.setattr(rt_sched, "_count_user_schedules", lambda phone: 0)
     monkeypatch.setattr(rt_sched, "_schedule_exists", MagicMock(return_value=False))
     monkeypatch.setattr(rt_sched, "_scheduler_client", MagicMock())
-    created = MagicMock()
-    monkeypatch.setattr(rt_sched, "_create_schedule", created)
+
+    def answer(payload, invocation_type):
+        body = {"statusCode": 200, "schedule_id": payload["data"]["schedule_id"]}
+        return {"Payload": MagicMock(read=lambda: json.dumps(body).encode())}
+
+    sent = MagicMock(side_effect=answer)
+    monkeypatch.setattr(rt_sched._notify, "_invoke_notification", sent)
     asyncio.run(rt_sched.schedule(op, PHONE, 5, _SEND_DATA[op]))
+    request = sent.call_args.args[0]
+    assert request["operation"] == "schedule"
+
+    # The notification Lambda runs the request and builds the schedule.
+    client = MagicMock()
+    client.list_schedules.return_value = {"Schedules": []}
+    created = MagicMock()
+    cfg = ScheduleOpConfig(scheduler_prefix="dev-bot")
+    with (
+        patch.object(notification.boto3, "client", return_value=client),
+        patch.object(notification, "_create_schedule", created),
+    ):
+        result = asyncio.run(
+            notification._handle_schedule_op(
+                {"phone": PHONE, "src": "conversation"},
+                request["data"],
+                cfg,
+                None,
+                NOTIF + ":runtime",
+            )
+        )
+    assert result["statusCode"] == 200
     assert created.call_args.args[2] == NOTIF
 
     handler = _handler(provider, SocialAgentState(_config(TABLE)))

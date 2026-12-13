@@ -95,7 +95,7 @@ The `socialagent_notify_context()` in the entrypoint transparently intercepts th
 
 ### `immediate=True`: opting out of the queue on purpose
 
-`send_text`, `send_message` and `send_template` take a keyword-only `immediate: bool = False` parameter. By default, a call made inside `socialagent_notify_context()` is queued and only delivered by the webhook after the whole turn finishes. Setting `immediate=True` bypasses the queue and dispatches to the notification Lambda the instant you call it — even mid-tool, before a slow operation finishes:
+`send_text`, `send_message` and `send_template` take a keyword-only `immediate: bool = False` parameter. By default, a call made inside `socialagent_notify_context()` is queued and only delivered by the webhook after the whole turn finishes. Setting `immediate=True` skips the queue and dispatches to the notification Lambda the instant you call it — even mid-tool, before a slow operation finishes:
 ```python
 @tool(context=True)
 async def generate_report(tool_context: ToolContext) -> str:
@@ -117,10 +117,10 @@ the tool that sent it.
 
 Inside `socialagent_notify_context()`, the `phone` argument and `log_to_memory` don't do what their names suggest:
 
-- **Recipient.** A queued send (the default) always goes to the user whose turn is running. The webhook ignores any other `phone` you pass (it logs a warning and sends to the conversation's sender), so a prompt-injected agent can't redirect replies to an arbitrary number. Only `immediate=True` sends to the phone you name. That send skips the webhook, so nothing pins its recipient: never take it from model input. Read the current user's phone from `tool_context.invocation_state["phone"]` rather than a tool argument the LLM fills in, and set any other recipient in your own code.
+- **Recipient.** Every send from agent code goes to the user whose turn is running, or to a user whose grant (valid for 15 minutes) the code still holds. A queued send (the default) is delivered by the webhook to the conversation's sender; a different `phone` you pass is logged and ignored. An `immediate=True` send goes through the notification Lambda, which sends it only to the phone of the turn's grant (the Lambda that starts the turn gives it one for its user) and logs and drops a send to a different phone. Read the current user's phone from `tool_context.invocation_state["phone"]` rather than a tool argument the model fills in. `create_session_manager` and `create_memory_client` record the turn's grant from its payload; a custom agent that uses neither calls `socialagent_runtime.record_turn(payload)` once per turn, or the notification Lambda refuses its direct sends, typing indicators and schedules.
 - **Memory.** No send from a tool writes to memory: a queued send ignores `log_to_memory` (the webhook drain never reads it), and `immediate=True` raises if you set it. The session manager records the tool exchange, but on restore `socialagent_runtime._history` strips past `toolUse`/`toolResult` blocks and keeps a tool-only assistant turn as the text the user saw, so a tool's result is in the agent's context for the current turn only. What persists is the agent's own reply text: if the agent must remember a send, return a descriptive tool result and have the agent mention the send in its reply.
 
-A progress update to the *same* user mid-tool needs only `immediate=True`, and leaves nothing in that user's conversation history:
+A progress update to the user mid-tool needs only `immediate=True`, and leaves nothing in that user's conversation history:
 ```python
 @tool(context=True)
 async def kick_off_long_task(tool_context: ToolContext) -> str:
@@ -130,23 +130,20 @@ async def kick_off_long_task(tool_context: ToolContext) -> str:
     return "started"
 ```
 
-A send to **another** user's phone from a tool (notifying an admin, or another participant in a shared flow) needs `immediate=True` too, no `log_to_memory`, and a recipient your code chooses rather than the model. Leave it queued and the webhook delivers it to the *current* user instead, which shows them a message meant for someone else. Prefer `send_template`: the recipient is usually outside their 24-hour window, where WhatsApp only accepts templates.
+A message for a different phone (notifying an admin, or a second participant in a shared flow) comes from an event or scheduler handler (`handlers/event.py`, `handlers/scheduler.py`), not from a tool. Those run out-of-band through `EventContext`, whose `ctx.send_text`, `ctx.send_template` and `ctx.send_message` send to the phone your handler gives them and always write to that user's memory. Prefer `send_template`: the recipient is usually outside their 24-hour window, where WhatsApp only accepts templates.
 ```python
+# handlers/event.py
 ADMIN_PHONE = "+15555550100"  # set in your code, never taken from the model
 
-@tool
-async def notify_admin(summary: str) -> str:
-    # Another user's phone: without immediate=True the webhook would deliver
-    # this to the user whose turn is running. "admin_alert" stands in for a
-    # template defined in your templates.yaml.
-    await notify.send_template(ADMIN_PHONE, "admin_alert", [summary], immediate=True)
-    return "notified"
+@app.on_event("admin_alert")
+async def alert_admin(event: dict, ctx: EventContext):
+    # "admin_alert" stands in for a template defined in your templates.yaml.
+    await ctx.send_template(ADMIN_PHONE, "admin_alert", params=[event["summary"]])
 ```
-If the recipient's agent needs a record of the message, send it from an event or scheduler handler instead (`handlers/event.py`, `handlers/scheduler.py`). Those run out-of-band through `EventContext`, whose `ctx.send_text`, `ctx.send_template` and `ctx.send_message` always write to the recipient's memory.
 
 `log_to_memory=True` only takes effect on a direct `notify` call outside the context. `send_message` *requires* `memory_text` whenever `log_to_memory=True` (raises `ValueError` otherwise) — there's no automatic way to render an interactive payload (buttons, lists, media) into memory text, so you must supply a human-readable summary yourself.
 
-Rule of thumb: from a tool, leave both flags `False` for an ordinary reply to the current user, use `immediate=True` for a mid-tool progress update or any send to another phone, and never set `log_to_memory`. When another user's agent must remember what was sent, send it from an event or scheduler handler.
+Rule of thumb: from a tool, leave both flags `False` for an ordinary reply to the current user, use `immediate=True` for a mid-tool progress update to that user, and never set `log_to_memory`. A message for a different phone comes from an event or scheduler handler, which also writes it to that user's memory.
 
 ### `send_typing`: a third, always-immediate case
 
@@ -229,6 +226,8 @@ This copies `tool.py` + `skill.md` into your **project** — the nearest directo
 
 **Give each schedule handler a name of its own.** The scheduler Lambda answers `health_check` and runs `send_text`, `send_template` and `send_message` itself, before it looks up the `@app.on_schedule` handlers. A handler under one of those names never runs, and nothing warns.
 
+**Register a handler that starts an agent turn as `invoke_agent`.** The notification Lambda gives such a schedule 15 minutes' notice, but it cannot see your handlers, so it knows the operations that start a turn only by name (`AGENT_TURN_OPERATIONS`). A handler that calls `invoke_runtime` under another name gets no notice, and the agent can schedule its turns a minute apart.
+
 ---
 
 ## Testing locally — what `socialagent dev` does and doesn't simulate
@@ -299,7 +298,7 @@ Platform that SMART works around where it can, and surfaces where it can't:
 - **Audio format:** WhatsApp rejects OGG. Voice replies must be MP3
   (the `voice-reply` recipe already uses Polly with `OutputFormat="mp3"` —
   don't change this).
-- **No presigned URLs:** WhatsApp cannot fetch S3 presigned URLs for outbound media. Always upload via `notify.upload_media(bucket, key)` (returns a `media_id`) and send by `media_id`, never by URL. Put the object in the stack's media bucket under `voice/` or `images/`: those are the only roots the runtime role can write, and SMART refuses to upload anything outside `voice/`, `images/` and `media/`.
+- **No presigned URLs:** WhatsApp cannot fetch S3 presigned URLs for outbound media. Always upload via `notify.upload_media(bucket, key)` (returns a `media_id`) and send by `media_id`, never by URL. Put the object in the stack's media bucket under `voice/` or `images/`: those are the only roots the runtime role can write, and SMART refuses to upload anything outside them.
 - **Templates need Meta approval + 24h-window awareness.** A template not
   yet synced/approved falls back to `send_text`, which only works within
   the 24-hour customer-service window. Run `socialagent templates sync` and check

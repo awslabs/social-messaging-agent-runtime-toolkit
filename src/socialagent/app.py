@@ -41,6 +41,18 @@ def _make_provider(config: SocialAgentConfig) -> MessageProvider:
     raise ValueError(f"Unknown provider: {config.provider!r}")
 
 
+def pin_sdk_loggers() -> None:
+    """Keep botocore and urllib3 at INFO whatever the root level is.
+
+    Their DEBUG output prints request and response bodies, which for KMS hold
+    a recipient grant's claims and ciphertext, and for other services hold message
+    text. Pinned here, not only when the root is DEBUG at start-up, so a handler
+    that raises the level later still cannot turn them on.
+    """
+    for name in ("botocore", "urllib3"):
+        logging.getLogger(name).setLevel(logging.INFO)
+
+
 class SocialAgentApp:
     """Central application object for a SMART deployment.
 
@@ -62,6 +74,7 @@ class SocialAgentApp:
         # surfaced on SocialAgentConfig.
         level = config.log_level.upper()
         logging.getLogger().setLevel(getattr(logging, level, logging.INFO))
+        pin_sdk_loggers()
 
         self._before_invoke: Callable | None = None
         self._after_invoke: Callable | None = None

@@ -17,7 +17,9 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import random
+import time
 from collections.abc import Callable
 from typing import TypeVar
 
@@ -30,11 +32,15 @@ from botocore.exceptions import (
 )
 
 from socialagent.constants import (
+    SCHEDULED_SESSION_PREFIX,
     RUNTIME_CONNECT_TIMEOUT_SECONDS,
     RUNTIME_MIN_WAIT_SECONDS,
     RUNTIME_READ_TIMEOUT_SECONDS,
     RUNTIME_REPLY_RESERVE_SECONDS,
 )
+
+from socialagent.grants import mint_grant
+from socialagent.utils.phone import mask_phone
 
 logger = logging.getLogger(__name__)
 
@@ -93,19 +99,62 @@ def turn_never_started(exc: Exception) -> bool:
     )
 
 
+def _with_grant(payload: dict, session_id: str, grant_source: str | None) -> dict:
+    """*payload* with a recipient grant for its phone, or *payload* unchanged.
+
+    Any failure to mint is logged and the turn runs without a grant: its
+    replies still go out through the webhook, and its direct sends are refused
+    by the notification Lambda. Catching everything here keeps a KMS error from
+    reaching call_runtime, which would retry it or answer it as a runtime error.
+    """
+    phone = payload.get("phone")
+    if grant_source is None:
+        grant_source = (
+            "scheduled"
+            if session_id.startswith(SCHEDULED_SESSION_PREFIX)
+            else "conversation"
+        )
+    try:
+        token = mint_grant(phone, source=grant_source)
+    except Exception as exc:  # noqa: BLE001 — the turn must run without a grant
+        logger.error(
+            "No recipient grant for %s (%s); direct sends from this turn will be refused",
+            mask_phone(phone if isinstance(phone, str) else None),
+            type(exc).__name__,
+        )
+        return payload
+    return {
+        **payload,
+        "socialagent": {**payload.get("socialagent", {}), "grant": token},
+    }
+
+
 def invoke_runtime(
     runtime_arn: str,
     session_id: str,
     payload: dict,
     region: str,
     read_timeout: float = RUNTIME_READ_TIMEOUT_SECONDS,
+    *,
+    grant_source: str | None = None,
 ) -> object:
     """Invoke AgentCore Runtime once and return its decoded JSON response.
 
     Passes ``session_id`` as the ``runtimeSessionId`` header so AgentCore
     serializes concurrent invocations of the same session. A reply slower than
     ``read_timeout`` raises ``ReadTimeoutError``; botocore sends the call once.
+
+    Sends a copy of *payload* with a recipient grant for its ``phone`` in
+    ``socialagent.grant``. ``grant_source`` is ``"scheduled"`` for a turn no
+    user message started; left out, a session id that starts with
+    ``SCHEDULED_SESSION_PREFIX`` counts as one. The time spent minting comes
+    off ``read_timeout``, so the caller's reserve still holds.
     """
+    started = time.monotonic()
+    payload = _with_grant(payload, session_id, grant_source)
+    # Whole seconds only: a mint under a second costs the caller's reserve
+    # nothing measurable, and the wait stays the one call_runtime chose.
+    read_timeout = max(read_timeout - math.floor(time.monotonic() - started), 1.0)
     client = boto3.client(
         "bedrock-agentcore",
         region_name=region,

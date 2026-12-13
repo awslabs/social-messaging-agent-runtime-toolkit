@@ -17,15 +17,21 @@ provider "aws" {
 # =============================================================================
 # ENCRYPTION POSTURE (AWS-managed keys by default)
 #
-# This stack uses AWS-managed keys / service defaults everywhere else:
+# This stack encrypts what it stores with AWS-managed keys / service defaults,
+# except for the two topics below:
 #   DynamoDB -> aws/dynamodb, Secrets -> aws/secretsmanager,
 #   event/test SNS -> alias/aws/sns, SQS -> SSE-SQS, S3 -> AES256,
 #   CloudWatch Logs -> default.
 #
+# Its one customer-managed key, aws_kms_key.recipient_grant (RECIPIENT GRANT
+# KEY below), encrypts no stored data: it seals the recipient grant each agent
+# turn carries, which the notification Lambda opens before a send through its
+# runtime alias.
+#
 # Two SNS topics are left UNENCRYPTED at rest, because the service that
 # publishes to each cannot use an AWS-managed key: alias/aws/sns's key policy is
-# not editable, so it cannot grant that service access, and no CMK is
-# provisioned by default.
+# not editable, so it cannot grant that service access, and the stack
+# provisions no CMK for them by default.
 #   - The inbound WhatsApp ingestion topic (modules/sns): the publisher is
 #     social-messaging.amazonaws.com. EUM Social does NOT require topic
 #     encryption — it is an optional hardening (per the EUM Social docs).
@@ -33,17 +39,18 @@ provider "aws" {
 #     cloudwatch.amazonaws.com. Under alias/aws/sns every alarm action fails and
 #     no notification reaches alarm_email. It carries alarm metadata only.
 #
-# Customer-managed CMKs are left to the deployer. For these two topics, set the
-# root variable sns_kms_key_arn (under terraform: in socialagent.<env>.yaml) to
-# a CMK whose key policy grants both publishing services (an AllowEUMSocial
-# statement for the inbound topic; kms:Decrypt and kms:GenerateDataKey* to
-# cloudwatch.amazonaws.com for the alarm topic): it reaches module "sns" and
-# module "monitoring" as kms_key_arn. Its validation rejects any alias,
-# alias/aws/sns included, but cannot tell an AWS-managed key's ARN from a CMK's
-# or check the key policy; the deployer checks both. With shared_sns_topic_arn
-# set the stack creates no inbound topic and the key encrypts the alarm topic
-# only. See docs/configuration.md (Encrypting the SNS topics with a
-# customer-managed key), which gives the key policy and the checks.
+# Customer-managed CMKs for stored data are left to the deployer. For these two
+# topics, set the root variable sns_kms_key_arn (under terraform: in
+# socialagent.<env>.yaml) to a CMK whose key policy grants both publishing
+# services (an AllowEUMSocial statement for the inbound topic; kms:Decrypt and
+# kms:GenerateDataKey* to cloudwatch.amazonaws.com for the alarm topic): it
+# reaches module "sns" and module "monitoring" as kms_key_arn. Its validation
+# rejects any alias, alias/aws/sns included, but cannot tell an AWS-managed
+# key's ARN from a CMK's or check the key policy; the deployer checks both. With
+# shared_sns_topic_arn set the stack creates no inbound topic and the key
+# encrypts the alarm topic only. See docs/configuration.md (Encrypting the SNS
+# topics with a customer-managed key), which gives the key policy and the
+# checks.
 # =============================================================================
 
 # =============================================================================
@@ -274,6 +281,85 @@ resource "aws_s3_bucket_logging" "conversation_logs" {
 }
 
 # =============================================================================
+# RECIPIENT GRANT KEY
+#
+# Each agent turn carries a grant for the phone it serves. The Lambda that
+# starts the turn seals it with this symmetric key (kms:Encrypt) and the
+# notification Lambda opens it (kms:Decrypt) before a send through the runtime
+# alias; both IAM grants require the purpose encryption context. The key policy
+# keeps key management with the account root, allows encryption only to the two
+# minting roles (plus recipient_grant_test_minter_arns on a test stack) and
+# decryption only to the notification role, whatever an IAM policy in the
+# account allows, and lets no principal create a KMS grant on the key. The
+# runtime role is denied every use of it (modules/iam).
+# Automatic rotation keeps the key ARN, so no alias is needed.
+# =============================================================================
+
+resource "aws_kms_key" "recipient_grant" {
+  description              = "${local.prefix} recipient grants"
+  customer_master_key_spec = "SYMMETRIC_DEFAULT"
+  key_usage                = "ENCRYPT_DECRYPT"
+  enable_key_rotation      = true
+  deletion_window_in_days  = 30
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid       = "AccountRoot"
+        Effect    = "Allow"
+        Principal = { AWS = "arn:${local.partition}:iam::${local.account_id}:root" }
+        Action    = "kms:*"
+        Resource  = "*"
+      },
+      {
+        Sid       = "DenyGrantMintOutsideStackMinters"
+        Effect    = "Deny"
+        Principal = { AWS = "*" }
+        Action    = ["kms:Encrypt", "kms:ReEncrypt*", "kms:GenerateDataKey*"]
+        Resource  = "*"
+        Condition = {
+          ArnNotEquals = {
+            "aws:PrincipalArn" = concat(
+              [module.iam.lambda_execution_role_arn, module.iam.event_handler_role_arn],
+              var.recipient_grant_test_minter_arns,
+            )
+          }
+        }
+      },
+      {
+        Sid       = "DenyGrantVerifyOutsideNotification"
+        Effect    = "Deny"
+        Principal = { AWS = "*" }
+        Action    = ["kms:Decrypt"]
+        Resource  = "*"
+        Condition = {
+          ArnNotEquals = {
+            "aws:PrincipalArn" = [module.iam.notification_service_role_arn]
+          }
+        }
+      },
+      # The stack uses no KMS grants on this key. A KMS grant is an Allow that
+      # neither this policy nor IAM shows, and it need not require the purpose
+      # encryption context, so no principal may create one. Revoking or retiring
+      # one only removes access, so both stay allowed (a key policy cannot deny
+      # kms:RetireGrant in any case).
+      {
+        Sid       = "DenyKmsGrantCreation"
+        Effect    = "Deny"
+        Principal = { AWS = "*" }
+        Action    = ["kms:CreateGrant"]
+        Resource  = "*"
+      },
+    ]
+  })
+
+  tags = {
+    "socialagent:purpose" = "recipient-grant"
+  }
+}
+
+# =============================================================================
 # CORE MODULES
 # =============================================================================
 
@@ -301,9 +387,13 @@ module "sns" {
 module "iam" {
   source = "./modules/iam"
 
-  project_name = var.project_name
-  environment  = var.environment
-  memory_arn   = module.memory.memory_arn
+  project_name    = var.project_name
+  environment     = var.environment
+  memory_arn      = module.memory.memory_arn
+  phone_number_id = var.phone_number_id
+  waba_id         = var.waba_id
+
+  shared_sns_topic_arn = var.shared_sns_topic_arn
 
   s3_bucket_arns = local.use_shared_runtime_bucket ? [
     "arn:aws:s3:::${local.effective_runtime_bucket}",
@@ -327,6 +417,8 @@ module "iam" {
 
   # The guardrail the webhook's image and PDF calls pass, the agent's.
   guardrail_arn = local.effective_guardrail_arn
+
+  recipient_grant_key_arn = aws_kms_key.recipient_grant.arn
 
   depends_on = [module.memory]
 }
@@ -393,10 +485,11 @@ module "runtime" {
 
   environment_variables = merge(
     {
-      MEMORY_ID                        = module.memory.memory_id
-      NOTIFICATION_LAMBDA_ARN          = "arn:aws:lambda:${local.region}:${local.account_id}:function:${local.prefix}-notification"
+      MEMORY_ID = module.memory.memory_id
+      # The runtime alias (modules/lambdas), the only qualifier the runtime
+      # role's Allow names (modules/iam).
+      NOTIFICATION_LAMBDA_ARN          = "arn:aws:lambda:${local.region}:${local.account_id}:function:${local.prefix}-notification:runtime"
       SCHEDULER_LAMBDA_ARN             = var.enable_scheduler_lambda ? "arn:aws:lambda:${local.region}:${local.account_id}:function:${local.prefix}-scheduler" : ""
-      SCHEDULER_ROLE_ARN               = module.iam.scheduler_role_arn
       SCHEDULER_PREFIX                 = local.prefix
       PHONE_NUMBER_ID                  = var.phone_number_id
       SOCIALAGENT_META_PHONE_NUMBER_ID = var.meta_phone_number_id
@@ -463,12 +556,19 @@ module "lambdas" {
   event_role_arn        = module.iam.event_handler_role_arn
 
   # Resource references
-  sns_topic_arn            = module.sns.topic_arn
-  memory_id                = module.memory.memory_id
-  phone_number_id          = var.phone_number_id
-  meta_phone_number_id     = var.meta_phone_number_id
-  agent_runtime_arn        = module.runtime.runtime_arn
-  scheduler_role_arn       = module.iam.scheduler_role_arn
+  sns_topic_arn           = module.sns.topic_arn
+  memory_id               = module.memory.memory_id
+  phone_number_id         = var.phone_number_id
+  meta_phone_number_id    = var.meta_phone_number_id
+  agent_runtime_arn       = module.runtime.runtime_arn
+  scheduler_role_arn      = module.iam.scheduler_role_arn
+  recipient_grant_key_arn = aws_kms_key.recipient_grant.arn
+  # The schedule op's target, the runtime's SCHEDULER_LAMBDA_ARN above. Root
+  # data sources are known at plan; the module's are deferred by depends_on.
+  scheduler_lambda_arn_for_ops = var.enable_scheduler_lambda ? "arn:aws:lambda:${local.region}:${local.account_id}:function:${local.prefix}-scheduler" : ""
+  # Empty keeps the notification Lambda's own default; variables.tf checks
+  # that a value is a positive integer.
+  max_schedules_per_user   = lookup(var.agent_environment_variables, "SOCIALAGENT_MAX_SCHEDULES_PER_USER", "")
   template_prefix          = local.effective_template_prefix
   templates_path_in_layer  = var.templates_path != "" ? "/opt/python/templates.yaml" : ""
   conversation_logs_bucket = local.effective_runtime_bucket
@@ -641,11 +741,12 @@ module "observability" {
 module "monitoring" {
   source = "./modules/monitoring"
 
-  project_name          = var.project_name
-  environment           = var.environment
-  lambda_function_names = module.lambdas.all_function_names
-  webhook_function_name = module.lambdas.webhook_function_name
-  alarm_email           = var.alarm_email
+  project_name           = var.project_name
+  environment            = var.environment
+  lambda_function_names  = module.lambdas.all_function_names
+  lambda_log_group_names = module.lambdas.log_group_names
+  webhook_function_name  = module.lambdas.webhook_function_name
+  alarm_email            = var.alarm_email
   # Empty by default, which leaves the alarm topic unencrypted at rest so
   # CloudWatch can publish to it; sns_kms_key_arn sets a CMK whose key policy
   # allows CloudWatch (see ENCRYPTION POSTURE above).
@@ -656,10 +757,19 @@ module "monitoring" {
   # The agent runtime's log group, kept and masked like the Lambda log groups.
   runtime_log_group_name = module.observability.runtime_log_group
 
-  # No depends_on, for the same reason as module.event_api above: the log groups
-  # are for_each'd over lambda_function_names, so the dependency is already
-  # implicit, and naming the module only deferred data.aws_region and made the
-  # dashboard diff on every plan.
+  # No depends_on, for the same reason as module.event_api above: the data
+  # protection policies are for_each'd over lambda_log_group_names, so their
+  # dependency on the log groups is already implicit, and naming the module
+  # only deferred data.aws_region and made the dashboard diff on every plan.
+}
+
+# module.lambdas creates the Lambda log groups, before the functions. On a
+# stack whose state holds them under module.monitoring, this moves each group
+# to its module.lambdas address, with the same key, so the apply keeps the
+# group and its logs instead of destroying and creating it.
+moved {
+  from = module.monitoring.aws_cloudwatch_log_group.lambda_logs
+  to   = module.lambdas.aws_cloudwatch_log_group.lambda_logs
 }
 
 # =============================================================================
@@ -699,6 +809,7 @@ module "templates" {
   socialagent_sdk_dir        = "${path.root}/../src/socialagent"
   socialagent_pyproject_path = "${path.root}/../pyproject.toml"
   phone_number_id            = var.phone_number_id
+  waba_id                    = var.waba_id
   template_prefix            = local.effective_template_prefix
 
   # Keep in step with [tool.hatch.build.targets.wheel.force-include] in

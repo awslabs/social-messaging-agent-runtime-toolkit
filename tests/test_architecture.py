@@ -25,6 +25,10 @@ Rules enforced:
    ``docs/configuration.md``.
 6. A blueprint's handler Lambdas (``handlers/``) never import the agent's ``src`` package:
    each handler zip holds only the handler file and ``handlers/shared/``.
+7. A boto3 ``kms`` client and any KMS cryptographic call (``encrypt``, ``decrypt``,
+   ``re_encrypt``, ``generate_data_key*``, ``generate_mac``, ``verify_mac``) appear only in
+   ``src/socialagent/grants.py``, the one module that mints and checks recipient grants,
+   so no other path can seal a grant or skip a check.
 
 These are AST-based rather than substring scans: a substring check for
 ``boto3.client("socialmessaging"`` misses single quotes, whitespace, and a
@@ -493,3 +497,66 @@ def test_shipped_file_scans_work_without_git(tmp_path, monkeypatch, git_error):
     with pytest.raises(AssertionError, match=r"docs[/\\]+guide\.md:1"):
         test_shipped_files_name_no_real_product_brands()
     test_shipped_files_carry_only_placeholder_mx_numbers()
+
+
+_GRANTS_OWNER = Path("src/socialagent/grants.py")
+_KMS_CRYPTO_CALLS = frozenset(
+    {
+        "encrypt",
+        "decrypt",
+        "generate_data_key",
+        "generate_data_key_without_plaintext",
+        "re_encrypt",
+        "generate_mac",
+        "verify_mac",
+    }
+)
+
+
+def _kms_grant_calls(tree: ast.AST) -> list[str]:
+    """Calls in *tree* that build a KMS client or make a KMS cryptographic call."""
+    found = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        name = (
+            func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", None)
+        )
+        if name in _KMS_CRYPTO_CALLS:
+            found.append(name)
+        elif name in {"client", "resource"}:
+            args = list(node.args) + [kw.value for kw in node.keywords]
+            if any(isinstance(a, ast.Constant) and a.value == "kms" for a in args):
+                found.append(f"{name}('kms')")
+    return found
+
+
+@pytest.mark.architecture
+def test_kms_crypto_call_detector_finds_each_call():
+    """Positive control: every name in the set, and a ``kms`` client, is found."""
+    source = "\n".join(f"c.{name}(KeyId=k)" for name in sorted(_KMS_CRYPTO_CALLS))
+    source += "\nboto3.client('kms')"
+    found = _kms_grant_calls(ast.parse(source))
+    assert found == [*sorted(_KMS_CRYPTO_CALLS), "client('kms')"]
+
+
+@pytest.mark.architecture
+def test_kms_crypto_calls_only_in_grants():
+    """Rule 7 — recipient grants are minted and verified in one module."""
+    offenders = []
+    for py in _python_files("src", "packages"):
+        rel = py.relative_to(REPO_ROOT)
+        if rel == _GRANTS_OWNER:
+            continue
+        try:
+            tree = ast.parse(py.read_text(encoding="utf-8", errors="ignore"))
+        except SyntaxError:
+            continue
+        calls = _kms_grant_calls(tree)
+        if calls:
+            offenders.append(f"{rel}: {calls}")
+    assert offenders == [], (
+        f"KMS calls outside {_GRANTS_OWNER}: {offenders}. Mint and verify "
+        "recipient grants through socialagent.grants only."
+    )

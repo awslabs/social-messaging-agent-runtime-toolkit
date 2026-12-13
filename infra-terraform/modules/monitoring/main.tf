@@ -1,13 +1,17 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-# The stack's log groups' retention and data protection, the Lambdas' and the
-# agent runtime's, and Lambda-level monitoring: error alarms, duration alarms,
-# dashboard
+# The stack's log groups' data protection, the Lambdas' and the agent
+# runtime's, the runtime group's retention, and Lambda-level monitoring: error
+# alarms, duration alarms, dashboard
 
 variable "project_name" { type = string }
 variable "environment" { type = string }
 variable "lambda_function_names" { type = list(string) }
+variable "lambda_log_group_names" {
+  description = "Log group name by Lambda function name (module.lambdas' log_group_names). The data protection policies attach to these groups."
+  type        = map(string)
+}
 variable "runtime_log_group_name" {
   description = "The agent runtime's log group (module.observability): AgentCore creates it, and this module keeps and masks it like the Lambda groups."
   type        = string
@@ -51,8 +55,9 @@ variable "pii_phone_number_countries" {
 locals {
   prefix = "${var.environment}-${var.project_name}"
 
-  # How long the Lambda log groups and the agent runtime's keep their events.
-  # The root's log_retention_days sets only the event API's two groups.
+  # How long the agent runtime's log group keeps its events: the Lambda log
+  # groups' retention in modules/lambdas, which a test holds equal. The root's
+  # log_retention_days sets only the event API's two groups.
   log_retention_days = 30
 
   # PhoneNumber-<CC> entries plus the region-independent Name / EmailAddress.
@@ -132,13 +137,6 @@ locals {
   })
 }
 data "aws_region" "current" {}
-
-# Log groups
-resource "aws_cloudwatch_log_group" "lambda_logs" {
-  for_each          = toset(var.lambda_function_names)
-  name              = "/aws/lambda/${each.value}"
-  retention_in_days = local.log_retention_days
-}
 
 # The agent runtime's log group. Terraform cannot create it as an
 # aws_cloudwatch_log_group: its name holds the runtime id, known only once the
@@ -270,11 +268,9 @@ resource "aws_cloudwatch_dashboard" "lambdas" {
 # =============================================================================
 
 resource "aws_cloudwatch_log_data_protection_policy" "pii" {
-  for_each        = var.enable_pii_protection ? toset(var.lambda_function_names) : toset([])
-  log_group_name  = "/aws/lambda/${each.value}"
+  for_each        = var.enable_pii_protection ? var.lambda_log_group_names : {}
+  log_group_name  = each.value
   policy_document = jsonencode(local.pii_policy)
-
-  depends_on = [aws_cloudwatch_log_group.lambda_logs]
 }
 
 # It masks what is ingested after it is attached, not the events already

@@ -3,7 +3,7 @@ Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 
 This product is licensed under the Apache License, Version 2.0; see the LICENSE file.
 
-This software does not bundle or redistribute third-party source code. Its runtime dependencies (e.g. boto3, cryptography, PyYAML, rich for the Python SDK, and the packages listed in socialagent-admin-console/package.json for the admin console) are declared in the respective manifests and resolved at build time under their own licenses; they are not included in this repository.
+This software does not bundle or redistribute third-party source code. Its runtime dependencies (e.g. boto3, cryptography, PyYAML, rich, tzdata for the Python SDK, and the packages listed in socialagent-admin-console/package.json for the admin console) are declared in the respective manifests and resolved at build time under their own licenses; they are not included in this repository.
 
 Trademarks
 ----------

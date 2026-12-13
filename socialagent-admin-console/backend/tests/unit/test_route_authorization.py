@@ -53,7 +53,6 @@ EXPECTED_POLICY = {
     ("PUT", "/api/logs"): "operator",
     ("PUT", "/api/phone-numbers/bind"): "operator",
     ("PUT", "/api/phone-numbers/unbind"): "operator",
-    ("PUT", "/api/stacks/<id>/config"): "operator",
     ("PUT", "/api/stacks/<id>/restart-lambda/<lambda_name>"): "operator",
     ("PUT", "/api/stacks/<id>/restart-runtime"): "operator",
     ("PUT", "/api/stacks/<id>/send-message"): "operator",

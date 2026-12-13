@@ -257,7 +257,6 @@ describe("dynamic path segments", () => {
     getDeploys: (a) => a.getDeploys(EVIL),
     getConversationMessages: (a) => a.getConversationMessages(EVIL, EVIL),
     getTemplateDetail: (a) => a.getTemplateDetail(EVIL, EVIL),
-    updateStackConfig: (a) => a.updateStackConfig(EVIL, { environmentVariables: {} }),
     getErrors: (a) => a.getErrors(EVIL),
     getPhoneNumbers: (a) => a.getPhoneNumbers(EVIL),
     deleteConversation: (a) => a.deleteConversation(EVIL, EVIL),

@@ -286,8 +286,11 @@ def make_scheduler_handler(
                 # schedule_id travels at the top level of the EventBridge payload,
                 # not inside data — surface it so handlers can derive per-schedule
                 # session ids instead of collapsing every task onto one session.
+                # Assigned, not defaulted: the top-level id is the one the
+                # schedule op writes with the schedule's name, and a key of the
+                # same name in data must not stand in for it.
                 if event.get("schedule_id"):
-                    data.setdefault("schedule_id", event["schedule_id"])
+                    data["schedule_id"] = event["schedule_id"]
                 run = partial(fn, data, ctx)
 
         # Recorded before the run and kept if it fails, so each firing runs at

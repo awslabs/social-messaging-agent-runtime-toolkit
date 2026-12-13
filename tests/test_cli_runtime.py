@@ -355,3 +355,37 @@ def test_force_replaces_an_unknown_copy_with_a_backup(project):
     backups = list((project / ".socialagent" / "runtime-backups").glob("*"))
     assert len(backups) == 1
     assert "# local edit" in (backups[0] / "notify.py").read_text()
+
+
+# The sentence the deploy and dev warnings add for a copy that still creates
+# schedules itself, which a stack with the runtime alias refuses.
+_OLD_SCHEDULER_SENTENCE = (
+    "predates schedules and direct sends through the notification Lambda"
+)
+
+
+def test_a_copy_that_creates_schedules_itself_says_to_update_first(project, capsys):
+    """A vendored scheduler.py that still calls create_schedule( is from before
+    the notification Lambda's schedule op: the warning says what that breaks
+    and what to run, and still does not block."""
+    scheduler = project / "socialagent_runtime" / "scheduler.py"
+    scheduler.write_text(
+        scheduler.read_text() + "\n_client().create_schedule(Name='x')\n"
+    )
+    result = runtime_cmd.check(project)
+    assert result.status == runtime_cmd.UNKNOWN
+    message = runtime_cmd.describe(result)
+    assert _OLD_SCHEDULER_SENTENCE in message
+    assert "run `socialagent runtime update` before deploying" in message
+    runtime_cmd.warn_if_stale(project)
+    assert _OLD_SCHEDULER_SENTENCE in capsys.readouterr().err
+
+
+def test_the_current_copy_does_not_say_it_creates_schedules(project):
+    scheduler = project / "socialagent_runtime" / "scheduler.py"
+    assert "create_schedule(" not in scheduler.read_text()
+    notify = project / "socialagent_runtime" / "notify.py"
+    notify.write_text(notify.read_text() + "\n# local edit\n")
+    assert _OLD_SCHEDULER_SENTENCE not in runtime_cmd.describe(
+        runtime_cmd.check(project)
+    )

@@ -19,7 +19,7 @@ with socialagent_notify_context() as outbound:
 return SocialAgentResponse(result=str(result), outbound_messages=outbound)
 ```
 
-Inside `socialagent_notify_context()`, `notify.send_text`, `send_message` and `send_template` calls are **queued** and returned in `outbound_messages`. After the turn completes, the webhook sends each queued message through the provider directly, then the agent's text reply. The notification Lambda is not involved in that drain. Mid-turn, only `immediate=True` sends, `send_typing` and `upload_media` reach it, because they bypass the queue; otherwise it serves the out-of-band path below.
+Inside `socialagent_notify_context()`, `notify.send_text`, `send_message` and `send_template` calls are **queued** and returned in `outbound_messages`. After the turn completes, the webhook sends each queued message through the provider directly, then the agent's text reply. The notification Lambda is not involved in that drain. Mid-turn, only `immediate=True` sends, `send_typing` and `upload_media` reach it, because they skip the queue. The runtime calls it through its `runtime` alias, and there a send goes out only to the phone of a grant: the Lambda that started the turn gives it a grant for that user's phone, valid for 15 minutes, and the notification Lambda checks it before each send. Runtime code that keeps grants can send to those users until each expires. Event and scheduler handlers and the admin console call the function itself (the out-of-band path below).
 
 Whichever path a message takes, its recipient is the phone handed to the provider (for a queued send, the conversation's sender), never one inside the message: the provider drops `to`, `type`, `messaging_product` and `recipient_type` from a message payload, with a warning, before it builds the WhatsApp request.
 
@@ -35,35 +35,35 @@ return {"sent": True}
 return {"sent": True, "message_type": "buttons", "options": ["Tuesday 10am", "Wednesday 2pm"]}
 ```
 
-**Cross-phone sends from a tool need `immediate=True`.** A queued send is always delivered to the conversation's sender — the webhook drain ignores any `phone` you pass, so a prompt-injected agent cannot redirect replies. `immediate=True` bypasses the queue and sends to the phone you name, but it cannot write to memory (`log_to_memory=True` raises, because a mid-turn memory write corrupts the session). Nothing redirects an `immediate=True` send to the sender, so never take its recipient from model input: use the current user's phone from `tool_context.invocation_state["phone"]`, or a number your own code looks up, never a `phone` tool argument the LLM fills in. If the recipient's agent needs context on its next turn, notify from an event or scheduler handler instead: those run out-of-band through `EventContext`, which always writes memory (see [Memory writes from handlers](#memory-writes-from-handlers)).
+**Sends from a tool go to the user of the turn.** A queued send is always delivered to the conversation's sender: the webhook drain ignores any `phone` you pass. An `immediate=True` send goes to the notification Lambda at once, which sends it only to the phone of the turn's grant; a send to a different phone is not sent, and the Lambda logs the refusal. A grant lasts 15 minutes, so runtime code that keeps the grants it receives can still send to those users until each expires. Take its recipient from `tool_context.invocation_state["phone"]`. `create_session_manager` and `create_memory_client` record the turn's grant from its payload; a custom agent that uses neither calls `socialagent_runtime.record_turn(payload)` once per turn, or its direct sends are refused. It cannot write to memory (`log_to_memory=True` raises, because a mid-turn memory write corrupts the session). A message for a different phone (a seller, an admin) comes from an event or scheduler handler: those run out-of-band through `EventContext`, which sends to the phone you give it and always writes memory (see [Memory writes from handlers](#memory-writes-from-handlers)).
 
 ```python
-# Same-phone — queued, no flag needed
+# The user of the turn: queued, no flag needed
 await notify.send_message(phone, result["message"])
 
-# Cross-phone from a tool — immediate, and no memory write is possible.
-# other_phone comes from your own data (e.g. the listing's seller), not the model.
-await notify.send_template(
-    other_phone,
-    "seller_new_inquiry",
-    params=[property_name, slots_summary],
-    immediate=True,
-)
+# A different phone: from a handler, with the phone from your own data
+@app.on_event("inquiry_received")
+async def notify_seller(event: dict, ctx: EventContext):
+    await ctx.send_template(
+        event["seller_phone"],
+        "seller_new_inquiry",
+        params=[event["property_name"], event["slots_summary"]],
+    )
 ```
 
 > **Non-Strands frameworks**: only Strands records tool exchanges for you (`AgentCoreMemorySessionManager`). For LangGraph, CrewAI, or custom agents using `create_memory_client`, call `mem.log_tool_call(...)` after every tool-initiated send. `log_to_memory=True` is no substitute: the send is queued, and the webhook drain never reads the flag. See [Agent Integration](agent-integration.md#custom-agents) for the full pattern.
 
-### Cross-phone constraints
+### The 24-hour window
 
 WhatsApp only allows initiating a conversation with a **template**. Text and rich messages require an active 24-hour window.
 
-| Method | Cross-phone safe? |
+| Method | Outside the user's 24-hour window? |
 |--------|------------------|
 | `send_template` | ✅ Always |
 | `send_text` | ⚠️ Only within active window |
 | `send_message` | ⚠️ Only within active window |
 
-**Best practice:** always use `send_template` for cross-phone notifications.
+**Best practice:** always use `send_template` for a message the user did not just ask for, such as a handler's notification.
 
 ### The four methods
 
@@ -113,7 +113,7 @@ progress message can never break the tool that sent it. A non-immediate
 send outside `outbound_context()` still raises on
 failure as normal; only the `immediate=True` path is non-fatal.
 
-**`immediate=True` and `log_to_memory=True` cannot be combined — `ValueError` is raised if you try.** An immediate mid-turn send that also wrote to memory would recreate the exact corruption problem `outbound_context()` exists to prevent (an assistant event landing between `toolUse` and `toolResult`). Immediate sends are transient/UX-only by design. If what you send must be in memory, don't use `immediate=True`: for the current user, let the call queue and have the agent mention it in its reply, which is what persists (see [Memory writes from tools](#memory-writes-from-tools)); for any other phone, send it from an event or scheduler handler instead, where `EventContext` always writes memory.
+**`immediate=True` and `log_to_memory=True` cannot be combined — `ValueError` is raised if you try.** An immediate mid-turn send that also wrote to memory would recreate the exact corruption problem `outbound_context()` exists to prevent (an assistant event landing between `toolUse` and `toolResult`). Immediate sends are transient/UX-only by design. If what you send must be in memory, don't use `immediate=True`: let the call queue and have the agent mention it in its reply, which is what persists (see [Memory writes from tools](#memory-writes-from-tools)).
 
 ### Refreshing the typing indicator with `send_typing`
 
@@ -163,9 +163,9 @@ async def handle_reminder(data: dict, ctx: EventContext) -> None:
 | `ctx.send_message(phone, message, memory_text="")` | ✅ | ✅ Always (`memory_text`, or `[<type> message]` when empty) |
 | `ctx.write_to_memory(phone, text)` | ❌ | ✅ Always (records something without sending it) |
 
-### Cross-phone constraints
+### The 24-hour window
 
-Same rules apply — use `send_template` for any phone that may not have an active window. Scheduler reminders and event notifications are almost always cross-phone and out-of-window, so templates are the correct choice.
+Same rules apply — use `send_template` for any phone that may not have an active window. Scheduler reminders and event notifications usually reach a user who has not written in the last 24 hours, so templates are the correct choice.
 
 ---
 
@@ -174,8 +174,8 @@ Same rules apply — use `send_template` for any phone that may not have an acti
 | # | Sender | Recipient | Method | Memory written? |
 |---|--------|-----------|--------|-----------------|
 | 1 | Tool | Same phone | any | Recorded, but stripped on restore; only the agent's reply text persists |
-| 2 | Tool | Different phone | any, with `immediate=True` | No — `immediate` forbids `log_to_memory` |
+| 2 | Tool | Different phone | none for agent code that follows these rules: the notification Lambda sends only to the phone of a grant, which names the user of the turn for 15 minutes (code that keeps grants can use them until they expire) | — |
 | 3 | Handler | Any phone | `ctx.send_text` | Always |
 | 4 | Handler | Any phone | `ctx.send_template` | Always |
 
-A queued tool send (the default inside `socialagent_notify_context()`) always goes to the conversation's sender, so row 2 needs `immediate=True` — see [Memory writes from tools](#memory-writes-from-tools).
+A queued tool send (the default inside `socialagent_notify_context()`) goes to the conversation's sender, and an `immediate=True` one only to the phone of the turn's grant, so a message for a different phone comes from a handler (rows 3 and 4) — see [Memory writes from tools](#memory-writes-from-tools).

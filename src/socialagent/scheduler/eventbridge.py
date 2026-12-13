@@ -82,12 +82,18 @@ def _create_schedule(
     region: str,
     *,
     recurring: bool = False,
+    timezone: str | None = None,
+    start_date: datetime | None = None,
 ) -> None:
     """Create or update (upsert) an EventBridge Scheduler schedule.
 
     Existing schedules with the same name are overwritten — this is intentional
     to make scheduling idempotent. One-shot schedules auto-delete after firing;
-    recurring schedules persist until explicitly cancelled.
+    recurring schedules persist until explicitly cancelled. ``timezone`` is the
+    IANA zone ``expression`` is written in; without it EventBridge reads UTC.
+    ``start_date`` is the instant before which a recurring schedule does not
+    fire (EventBridge's ``StartDate``, which it ignores for a one-time
+    schedule); an update sets it again.
     """
     client = boto3.client("scheduler", region_name=region)
     kwargs = {
@@ -103,6 +109,10 @@ def _create_schedule(
         if recurring
         else SCHEDULER_ACTION_AFTER_COMPLETION,
     }
+    if timezone:
+        kwargs["ScheduleExpressionTimezone"] = timezone
+    if start_date is not None:
+        kwargs["StartDate"] = start_date
     try:
         client.create_schedule(**kwargs)
     except client.exceptions.ConflictException:

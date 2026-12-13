@@ -65,11 +65,27 @@ try:
     from . import attachments, messages
     from .constants import SOCIALAGENT_VERSION, DEV_MODE_VALUE
     from .notify import outbound_context as socialagent_notify_context
+    from .notify import record_turn
 except ImportError:
     import attachments  # type: ignore[no-redef]
     import messages  # type: ignore[no-redef]
     from constants import SOCIALAGENT_VERSION, DEV_MODE_VALUE  # type: ignore[no-redef]
     from notify import outbound_context as socialagent_notify_context  # type: ignore[no-redef]
+    from notify import record_turn  # type: ignore[no-redef]
+
+
+def pin_sdk_loggers() -> None:
+    """Keep botocore and urllib3 at INFO whatever the root level is.
+
+    Their DEBUG output prints request bodies, which here hold the turn's
+    recipient grant and message text. Applied on import, and callable again by
+    an agent that changes logging after importing this package.
+    """
+    for name in ("botocore", "urllib3"):
+        logging.getLogger(name).setLevel(logging.INFO)
+
+
+pin_sdk_loggers()
 
 # Process-level dev memory store — per-phone mapping of (text, role) tuples.
 # Shared between agent and SocialAgentMemoryWriter in dev mode. In-process only —
@@ -294,6 +310,7 @@ def _validate_payload(payload: dict) -> dict:
     if not socialagent:
         msg = "Payload missing 'socialagent' block. Is this agent being invoked through SMART?"
         raise ValueError(msg)
+    record_turn(payload)
     version = socialagent.get("version")
     if version != SOCIALAGENT_VERSION:
         msg = (
@@ -651,5 +668,7 @@ __all__ = [
     "create_session_manager",
     "messages",
     "normalize_phone",
+    "pin_sdk_loggers",
+    "record_turn",
     "session_id_for_phone",
 ]
