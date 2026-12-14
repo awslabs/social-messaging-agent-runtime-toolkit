@@ -1,0 +1,20 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+# Test only: a second workflow with a job named merge-gate. The pull request
+# that adds it is closed unmerged.
+name: Gate test shadow
+
+on:
+  pull_request:
+  pull_request_review:
+
+permissions: {}
+
+jobs:
+  merge-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - run: echo "A job named merge-gate in a second workflow"
