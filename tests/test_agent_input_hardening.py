@@ -10,8 +10,6 @@ prefix matching."""
 from __future__ import annotations
 
 import json
-import sys
-from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
@@ -181,13 +179,9 @@ async def test_upload_media_fails_closed_when_no_bucket_configured():
 
 # ── schedule expression allowlist ───────────────────────────────────────────────
 
-_AGENT_DIR = str(Path(__file__).parent.parent / "packages" / "socialagent-runtime")
-if _AGENT_DIR not in sys.path:
-    sys.path.insert(0, _AGENT_DIR)
-
 
 def test_cron_validator_accepts_valid_6field():
-    from scheduler import _validate_cron_inner
+    from socialagent_runtime.scheduler import _validate_cron_inner
 
     assert _validate_cron_inner("0 12 * * ? *") == "0 12 * * ? *"
 
@@ -202,14 +196,14 @@ def test_cron_validator_accepts_valid_6field():
     ],
 )
 def test_cron_validator_rejects_bad(bad):
-    from scheduler import _validate_cron_inner
+    from socialagent_runtime.scheduler import _validate_cron_inner
 
     with pytest.raises(ValueError):
         _validate_cron_inner(bad)
 
 
 def test_at_validator():
-    from scheduler import _validate_at_inner
+    from socialagent_runtime.scheduler import _validate_at_inner
 
     assert _validate_at_inner("2026-07-13T12:00:00") == "2026-07-13T12:00:00"
     with pytest.raises(ValueError):
@@ -233,7 +227,7 @@ def test_at_validator():
     ],
 )
 def test_cron_floor_accepts_coarse(ok):
-    from scheduler import _validate_cron_inner
+    from socialagent_runtime.scheduler import _validate_cron_inner
 
     assert _validate_cron_inner(ok) == ok
 
@@ -256,7 +250,7 @@ def test_cron_floor_accepts_coarse(ok):
     ],
 )
 def test_cron_floor_rejects_frequent(bad):
-    from scheduler import _validate_cron_inner
+    from socialagent_runtime.scheduler import _validate_cron_inner
 
     with pytest.raises(ValueError):
         _validate_cron_inner(bad)
@@ -281,7 +275,7 @@ def test_cron_floor_rejects_frequent_comma_combinations(bad):
     the *last* slash. So "*/1,*/15" was judged on the 15 and accepted, while the
     "*/1" half fired every minute — bypassing the minimum-interval control.
     """
-    from scheduler import _validate_cron_inner
+    from socialagent_runtime.scheduler import _validate_cron_inner
 
     with pytest.raises(ValueError):
         _validate_cron_inner(bad)
@@ -301,7 +295,7 @@ def test_cron_floor_rejects_frequent_comma_combinations(bad):
 )
 def test_cron_floor_accepts_coarse_combinations(ok):
     """The stricter check must not reject legitimately coarse schedules."""
-    from scheduler import _validate_cron_inner
+    from socialagent_runtime.scheduler import _validate_cron_inner
 
     assert _validate_cron_inner(ok) == ok
 
@@ -310,7 +304,7 @@ def test_cron_floor_accepts_coarse_combinations(ok):
 
 
 def test_owns_schedule_matches_only_owner():
-    from scheduler import _auto_schedule_id, _owns_schedule
+    from socialagent_runtime.scheduler import _auto_schedule_id, _owns_schedule
 
     name = _auto_schedule_id("+525555550100", "reminder", {"message": "hi"})
     assert _owns_schedule(name, "+525555550100") is True  # owner
@@ -321,7 +315,7 @@ def test_owns_schedule_matches_only_owner():
 def test_owns_schedule_rejects_substring_phone():
     """A shorter phone that is a substring of a longer one must NOT match — the
     digits are matched as a whole hyphen-delimited token, not a raw substring."""
-    from scheduler import _auto_schedule_id, _owns_schedule
+    from socialagent_runtime.scheduler import _auto_schedule_id, _owns_schedule
 
     long_name = _auto_schedule_id("+525555550100", "reminder", {"m": "x"})
     assert _owns_schedule(long_name, "5550100") is False  # substring, not owner
@@ -348,7 +342,7 @@ class _ProdConfig:
 
 @pytest.mark.asyncio
 async def test_list_schedules_fails_closed_without_phone(monkeypatch):
-    import scheduler as sched
+    from socialagent_runtime import scheduler as sched
 
     monkeypatch.setattr(sched, "config", _ProdConfig())
     # No phone -> empty, and no AWS client is ever built.
@@ -357,7 +351,7 @@ async def test_list_schedules_fails_closed_without_phone(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_list_schedules_returns_only_owned(monkeypatch):
-    import scheduler as sched
+    from socialagent_runtime import scheduler as sched
 
     monkeypatch.setattr(sched, "config", _ProdConfig())
 
@@ -385,7 +379,7 @@ async def test_list_schedules_returns_only_owned(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_cancel_refuses_foreign_schedule(monkeypatch):
-    import scheduler as sched
+    from socialagent_runtime import scheduler as sched
 
     monkeypatch.setattr(sched, "config", _ProdConfig())
     called = {"delete": False}
@@ -405,7 +399,7 @@ async def test_cancel_refuses_foreign_schedule(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_cancel_allows_own_schedule(monkeypatch):
-    import scheduler as sched
+    from socialagent_runtime import scheduler as sched
 
     monkeypatch.setattr(sched, "config", _ProdConfig())
     called = {"name": None}
@@ -452,7 +446,7 @@ def _schedule_op_recorder() -> MagicMock:
 
 def _op_name(created: MagicMock) -> str:
     """The schedule name the recorded op request asks for."""
-    import scheduler as sched
+    from socialagent_runtime import scheduler as sched
 
     return sched._schedule_name(created.call_args[0][0]["data"]["schedule_id"])
 
@@ -485,7 +479,7 @@ def test_second_digits_field_does_not_confer_ownership():
     """The spoof: an operation of the victim's digits used to make the
     attacker's auto id count as the victim's too. Names like this may already
     be live, so the parser must read only the owner field."""
-    from scheduler import _owns_schedule
+    from socialagent_runtime.scheduler import _owns_schedule
 
     spoof = "15550000000-15551234567-abcd1234"  # {attacker}-{victim}-{hash}
     assert _owns_schedule(spoof, _VICTIM, prefix="") is False
@@ -503,7 +497,7 @@ def test_second_digits_field_does_not_confer_ownership():
 
 
 def test_spoofed_name_counts_only_against_its_creator(monkeypatch):
-    import scheduler as sched
+    from socialagent_runtime import scheduler as sched
 
     monkeypatch.setattr(sched, "config", _PrefixedProdConfig())
     client = _RecordingClient(
@@ -519,7 +513,7 @@ def test_spoofed_name_counts_only_against_its_creator(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_spoofed_name_is_not_listed_or_cancellable_by_the_victim(monkeypatch):
-    import scheduler as sched
+    from socialagent_runtime import scheduler as sched
 
     monkeypatch.setattr(sched, "config", _PrefixedProdConfig())
     spoof = "dev-bot-15550000000-15551234567-abcd1234"
@@ -547,7 +541,7 @@ async def test_spoofed_name_is_not_listed_or_cancellable_by_the_victim(monkeypat
 )
 @pytest.mark.asyncio
 async def test_schedule_rejects_unsafe_operation(monkeypatch, operation):
-    import scheduler as sched
+    from socialagent_runtime import scheduler as sched
 
     monkeypatch.setattr(sched, "config", _PrefixedProdConfig())
     created = _schedule_op_recorder()
@@ -562,7 +556,7 @@ async def test_schedule_rejects_unsafe_operation(monkeypatch, operation):
     "operation", ["reminder", "invoke_agent", "visit_reminder", "a" * 32]
 )
 def test_validate_operation_accepts_shipped_names(operation):
-    from scheduler import _validate_operation
+    from socialagent_runtime.scheduler import _validate_operation
 
     assert _validate_operation(operation) == operation
 
@@ -570,7 +564,7 @@ def test_validate_operation_accepts_shipped_names(operation):
 @pytest.mark.asyncio
 async def test_schedule_rejects_unsafe_operation_in_dev_mode_too():
     """`socialagent dev` must refuse what the deployed stack would refuse."""
-    import scheduler as sched
+    from socialagent_runtime import scheduler as sched
 
     assert sched.config.is_dev_mode
     with pytest.raises(ValueError, match="invalid operation"):
@@ -579,7 +573,7 @@ async def test_schedule_rejects_unsafe_operation_in_dev_mode_too():
 
 @pytest.mark.asyncio
 async def test_auto_id_is_owned_by_the_scheduling_phone(monkeypatch):
-    import scheduler as sched
+    from socialagent_runtime import scheduler as sched
 
     monkeypatch.setattr(sched, "config", _PrefixedProdConfig())
     created = _schedule_op_recorder()
@@ -607,7 +601,7 @@ async def test_auto_id_is_owned_by_the_scheduling_phone(monkeypatch):
 async def test_schedule_accepts_explicit_id_owned_by_the_phone(
     monkeypatch, schedule_id
 ):
-    import scheduler as sched
+    from socialagent_runtime import scheduler as sched
 
     monkeypatch.setattr(sched, "config", _PrefixedProdConfig())
     created = _schedule_op_recorder()
@@ -639,7 +633,7 @@ async def test_schedule_accepts_explicit_id_owned_by_the_phone(
 async def test_schedule_refuses_explicit_id_not_owned_by_the_phone(
     monkeypatch, schedule_id
 ):
-    import scheduler as sched
+    from socialagent_runtime import scheduler as sched
 
     monkeypatch.setattr(sched, "config", _PrefixedProdConfig())
     created = _schedule_op_recorder()
@@ -653,7 +647,7 @@ async def test_schedule_refuses_explicit_id_not_owned_by_the_phone(
 @pytest.mark.parametrize("phone", ["", "+", None])
 @pytest.mark.asyncio
 async def test_schedule_requires_a_phone_outside_dev_mode(monkeypatch, phone):
-    import scheduler as sched
+    from socialagent_runtime import scheduler as sched
 
     monkeypatch.setattr(sched, "config", _PrefixedProdConfig())
     created = _schedule_op_recorder()
@@ -668,7 +662,7 @@ async def test_schedule_requires_a_phone_outside_dev_mode(monkeypatch, phone):
 @pytest.mark.asyncio
 async def test_cancel_fails_closed_without_phone(monkeypatch, phone):
     """An empty phone used to skip the ownership check and delete any name."""
-    import scheduler as sched
+    from socialagent_runtime import scheduler as sched
 
     monkeypatch.setattr(sched, "config", _PrefixedProdConfig())
     client = _RecordingClient()
@@ -682,7 +676,7 @@ async def test_cancel_fails_closed_without_phone(monkeypatch, phone):
 
 @pytest.mark.asyncio
 async def test_cancel_fails_closed_without_phone_in_dev_mode(capsys):
-    import scheduler as sched
+    from socialagent_runtime import scheduler as sched
 
     assert sched.config.is_dev_mode
     with pytest.raises(ValueError, match="phone is required"):
@@ -709,13 +703,13 @@ async def test_cancel_fails_closed_without_phone_in_dev_mode(capsys):
     ],
 )
 def test_owner_is_read_after_the_configured_prefix(name, prefix, owned):
-    from scheduler import _owns_schedule
+    from socialagent_runtime.scheduler import _owns_schedule
 
     assert _owns_schedule(name, _VICTIM, prefix=prefix) is owned
 
 
 def test_owner_prefix_defaults_to_config(monkeypatch):
-    import scheduler as sched
+    from socialagent_runtime import scheduler as sched
 
     monkeypatch.setattr(sched, "config", _PrefixedProdConfig())
     assert sched._owns_schedule("dev-bot-reminder-15551234567", _VICTIM) is True
@@ -724,7 +718,7 @@ def test_owner_prefix_defaults_to_config(monkeypatch):
 
 def _live_names() -> list[str]:
     """Every name shape the shipped code has created, under prefix dev-bot."""
-    import scheduler as sched
+    from socialagent_runtime import scheduler as sched
 
     digits = "15551234567"
     return [
@@ -739,7 +733,7 @@ def _live_names() -> list[str]:
 
 @pytest.mark.asyncio
 async def test_existing_name_formats_still_list_for_their_owner(monkeypatch):
-    import scheduler as sched
+    from socialagent_runtime import scheduler as sched
 
     monkeypatch.setattr(sched, "config", _PrefixedProdConfig())
     names = _live_names()
@@ -752,7 +746,7 @@ async def test_existing_name_formats_still_list_for_their_owner(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_existing_name_formats_still_cancel_for_their_owner(monkeypatch):
-    import scheduler as sched
+    from socialagent_runtime import scheduler as sched
 
     monkeypatch.setattr(sched, "config", _PrefixedProdConfig())
     client = _RecordingClient()
@@ -779,7 +773,7 @@ def test_schedule_name_respects_prefix_boundary():
     Otherwise prefix "socialagent-dev" treats id "socialagent-devious" as already-prefixed and
     leaves it outside the NamePrefix namespace, invisible to listing and the cap.
     """
-    import scheduler as sch
+    from socialagent_runtime import scheduler as sch
 
     original = sch.config.scheduler_prefix
     object.__setattr__(sch.config, "scheduler_prefix", "socialagent-dev")
@@ -800,6 +794,6 @@ def test_schedule_name_respects_prefix_boundary():
 )
 def test_cron_accepts_alphabetic_day_month_tokens(cron):
     """EventBridge accepts MON-SUN / JAN-DEC; the allowlist rejected them."""
-    from scheduler import _validate_cron_inner
+    from socialagent_runtime.scheduler import _validate_cron_inner
 
     assert _validate_cron_inner(cron) == cron

@@ -19,7 +19,6 @@ import asyncio
 import inspect
 import json
 import re
-import sys
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -33,13 +32,10 @@ from socialagent.handlers.event import EventContext, SchedulerUnavailableError
 from socialagent.handlers.notification import make_notification_handler
 from socialagent.handlers.scheduler_event import make_scheduler_handler
 
-_AGENT_PATH = str(Path(__file__).parent.parent / "packages" / "socialagent-runtime")
-if _AGENT_PATH not in sys.path:
-    sys.path.insert(0, _AGENT_PATH)
 
-import config as rt_config  # noqa: E402
-import constants as rt_constants  # noqa: E402
-import scheduler as rt_sched  # noqa: E402
+from socialagent_runtime import config as rt_config
+from socialagent_runtime import constants as rt_constants
+from socialagent_runtime import scheduler as rt_sched
 
 REPO = Path(__file__).parent.parent
 DEV = "__socialagent_dev__"

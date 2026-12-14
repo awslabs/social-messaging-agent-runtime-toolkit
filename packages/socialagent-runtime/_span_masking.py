@@ -22,10 +22,7 @@ from collections.abc import Sequence
 import traceback
 from typing import Any
 
-try:
-    from .phone import mask_phone
-except ImportError:
-    from phone import mask_phone  # type: ignore[no-redef]
+from .phone import mask_phone
 
 _EXCEPTION_EVENT = "exception"
 # Marks the three wrappers, so a second call finds them. ``__wrapped__`` would

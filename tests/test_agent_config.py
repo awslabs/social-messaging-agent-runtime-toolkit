@@ -19,17 +19,10 @@ AGENTS.md records that the Terraform provider sometimes drops
 
 from __future__ import annotations
 
-import sys
-from pathlib import Path
 
 import pytest
 
-# socialagent-runtime files are importable by filename (vendored package pattern).
-_AGENT_PATH = str(Path(__file__).parent.parent / "packages" / "socialagent-runtime")
-if _AGENT_PATH not in sys.path:
-    sys.path.insert(0, _AGENT_PATH)
-
-import config as agent_config_mod  # noqa: E402
+from socialagent_runtime import config as agent_config_mod
 
 _REAL_ARN = "arn:aws:lambda:us-east-1:111122223333:function:notify"
 
