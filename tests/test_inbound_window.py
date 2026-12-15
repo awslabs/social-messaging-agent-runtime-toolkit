@@ -162,6 +162,11 @@ async def test_window_round_trip_boundary_and_ttl_in_dynamodb():
             Key={"pk": inbound_window_key("+5215555550100"), "sk": "last"}
         )["Item"]
         assert int(item["ttl"]) >= int(time.time()) + 23 * 60 * 60
+        assert all(
+            digits not in str(v)
+            for v in item.values()
+            for digits in ("5215555550100", "525555550100", "5555550100")
+        )
 
         cutoff = t0 + WINDOW_SECONDS - WINDOW_SAFETY_MARGIN_SECONDS
         assert (
