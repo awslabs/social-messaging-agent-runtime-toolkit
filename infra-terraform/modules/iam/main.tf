@@ -688,8 +688,7 @@ resource "aws_iam_role_policy" "agentcore_custom" {
         Action = [
           "bedrock-agentcore:CreateEvent", "bedrock-agentcore:GetEvent",
           "bedrock-agentcore:ListEvents", "bedrock-agentcore:DeleteEvent",
-          "bedrock-agentcore:GetLastKTurns",
-          "bedrock-agentcore:SearchMemory", "bedrock-agentcore:RetrieveMemoryRecords",
+          "bedrock-agentcore:RetrieveMemoryRecords",
         ]
         Resource = [var.memory_arn]
       }],
