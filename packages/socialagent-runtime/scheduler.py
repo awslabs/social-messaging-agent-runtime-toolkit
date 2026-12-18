@@ -229,7 +229,11 @@ def _validate_operation(operation: str) -> str:
 
 
 class ScheduleLimitExceeded(Exception):
-    """Raised when a user has reached the maximum number of active schedules."""
+    """Raised when a user is at the per-user schedule cap.
+
+    Also raised when the user's schedules cannot be counted, so the cap fails
+    closed.
+    """
 
 
 class SchedulerUnavailableError(ValueError):
@@ -437,7 +441,6 @@ def _count_user_schedules(phone: str) -> int:
     Raises :class:`ScheduleLimitExceeded` when the schedules cannot be listed:
     the cap fails closed, so an API error cannot let a user past it.
     """
-    client = _scheduler_client()
     prefix = config.scheduler_prefix
     count = 0
     list_kwargs: dict = {"MaxResults": 100}
@@ -445,6 +448,9 @@ def _count_user_schedules(phone: str) -> int:
         list_kwargs["NamePrefix"] = prefix
     next_token: str | None = None
     try:
+        # Inside the try, so an error building the client is refused like a
+        # listing error instead of escaping as its own type.
+        client = _scheduler_client()
         while True:
             if next_token:
                 list_kwargs["NextToken"] = next_token

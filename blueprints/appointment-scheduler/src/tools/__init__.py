@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 import time
 import unicodedata
@@ -23,6 +24,8 @@ from src.catalog import (
 )
 from src.skills import load_skill as _load_skill
 from src.tools.rich_messages import build_rich_message as _build_rich_message
+
+logger = logging.getLogger(__name__)
 
 
 # Word lists, not a language detector. They decide only the cancel card's labels and
@@ -550,25 +553,45 @@ async def execute_action(
         await state.delete(phone, "cancel_pending")
         await state.delete(phone, "reminder_sent")
         digits = "".join(c for c in phone if c.isdigit())
-        await scheduler.schedule(
-            operation="visit_reminder",
-            phone=phone,
-            delay_minutes=REMINDER_DELAY_MINUTES,
-            # The reminder runs in the scheduler Lambda, which does not ship
-            # src/, so everything it needs travels in the payload. The date is
-            # there for the handler's delivery marker, keyed as _booking_key is.
-            data={
+        try:
+            await scheduler.schedule(
+                operation="visit_reminder",
+                phone=phone,
+                delay_minutes=REMINDER_DELAY_MINUTES,
+                # The reminder runs in the scheduler Lambda, which does not ship
+                # src/, so everything it needs travels in the payload. The date is
+                # there for the handler's delivery marker, keyed as _booking_key is.
+                data={
+                    "property": listing["name"],
+                    "date": slot["date"],
+                    "time": slot["time"],
+                    "location": listing["address"],
+                    "location_name": listing["name"],
+                    "lat": listing["lat"],
+                    "lng": listing["lng"],
+                    "language": language,
+                },
+                schedule_id=f"reminder-{digits}",
+            )
+        except (scheduler.ScheduleLimitExceeded, scheduler.ScheduleRefused):
+            # The booking above is saved, so the visit is booked; only its
+            # reminder failed (the user is at the schedule cap, or the cap could
+            # not be checked). A reminder left from the previous booking would
+            # announce the old slot, so it goes too, best effort.
+            try:
+                await scheduler.cancel(f"reminder-{digits}", phone=phone)
+            except Exception:
+                logger.warning("book_visit: could not cancel the previous reminder")
+            return {
+                "status": "booked",
                 "property": listing["name"],
                 "date": slot["date"],
                 "time": slot["time"],
-                "location": listing["address"],
-                "location_name": listing["name"],
-                "lat": listing["lat"],
-                "lng": listing["lng"],
-                "language": language,
-            },
-            schedule_id=f"reminder-{digits}",
-        )
+                "reminder": "not_set",
+                "message": "The visit is booked, but its reminder could not be "
+                "set. Tell the user the visit is booked and that no reminder "
+                "will be sent.",
+            }
         return {
             "status": "booked",
             "property": listing["name"],
