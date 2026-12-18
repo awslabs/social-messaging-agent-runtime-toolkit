@@ -53,7 +53,7 @@ def _read_value(args: argparse.Namespace, project_dir: Path) -> dict[str, str]:
                 "project, or pipe the JSON in with --from-file -"
             )
         try:
-            value = _parse(path.read_text(), str(path))
+            value = _parse(path.read_text(encoding="utf-8"), str(path))
         except OSError as exc:
             raise CliError(f"cannot read {path}: {exc.strerror}") from exc
     elif args.key:

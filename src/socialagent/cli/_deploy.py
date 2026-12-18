@@ -338,7 +338,7 @@ def project_model_id(config: dict[str, Any], project_dir: Path) -> str | None:
     model_py = project_dir / "src" / "model.py"
     if not model_py.is_file():
         return None
-    match = _DEFAULT_MODEL_RE.search(model_py.read_text())
+    match = _DEFAULT_MODEL_RE.search(model_py.read_text(encoding="utf-8"))
     return match.group(1) if match else None
 
 

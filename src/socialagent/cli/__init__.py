@@ -40,12 +40,18 @@ def _version() -> str:
             continue
     version_file = Path(__file__).resolve().parents[3] / "VERSION"
     if version_file.is_file():
-        return version_file.read_text().strip()
+        return version_file.read_text(encoding="utf-8").strip()
     return "unknown"
 
 
 def main() -> None:
     """SMART command-line interface entry point."""
+    for stream in (sys.stdout, sys.stderr):
+        if getattr(stream, "errors", None) in ("strict", "surrogateescape") and hasattr(
+            stream, "reconfigure"
+        ):
+            stream.reconfigure(errors="backslashreplace")
+
     parser = argparse.ArgumentParser(prog="socialagent", description="SMART CLI")
     parser.add_argument("--version", action="version", version=f"%(prog)s {_version()}")
     sub = parser.add_subparsers(dest="command")

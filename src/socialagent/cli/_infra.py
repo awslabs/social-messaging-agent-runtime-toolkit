@@ -130,7 +130,7 @@ def _cli_version() -> str:
 
 def _marker_hash(dest: Path) -> str | None:
     try:
-        return json.loads((dest / MARKER).read_text())["sha256"]
+        return json.loads((dest / MARKER).read_text(encoding="utf-8"))["sha256"]
     except (OSError, ValueError, KeyError, TypeError):
         return None
 
@@ -188,7 +188,8 @@ def materialize(
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source / rel, target)
     (dest / MARKER).write_text(
-        json.dumps({"version": version, "sha256": digest}, indent=2) + "\n"
+        json.dumps({"version": version, "sha256": digest}, indent=2) + "\n",
+        encoding="utf-8",
     )
     shown = os.path.relpath(dest, project_dir)
     # stderr, so `config` output piped to another program stays parseable.
