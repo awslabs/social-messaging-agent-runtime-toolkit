@@ -415,6 +415,49 @@ def _scheduler_lambda_in_yaml(project_dir: Path, env: str) -> bool | None:
         return None
 
 
+class _DevState:
+    """State adapter backed by ``socialagent_runtime.state`` for dev and cloud REPL."""
+
+    def __init__(self, agent_state) -> None:
+        self._agent_state = agent_state
+
+    async def get(self, phone, key):
+        return await self._agent_state.get(phone, key)
+
+    async def put(self, phone, key, data, ttl_minutes=43200):
+        await self._agent_state.put(phone, key, data, ttl_minutes)
+
+    async def delete(self, phone, key):
+        await self._agent_state.delete(phone, key)
+
+
+def _dev_config_or_none():
+    """Load ``SocialAgentConfig`` from env when populated, else ``None``."""
+    from socialagent.config import SocialAgentConfig  # noqa: PLC0415
+
+    try:
+        return SocialAgentConfig.from_env()
+    except ValueError:
+        return None
+
+
+async def _record_dev_inbound(phone: str) -> None:
+    """Record a simulated user turn so ``ctx.in_window`` sees an active window."""
+    try:
+        import socialagent_runtime.state as _agent_state  # noqa: PLC0415
+    except ImportError:
+        return
+    from socialagent.state.window import record_inbound_window  # noqa: PLC0415
+
+    config = _dev_config_or_none()
+    await record_inbound_window(
+        _DevState(_agent_state),
+        phone,
+        datetime.now(UTC).timestamp(),
+        phone_number_id=config.meta_phone_number_id.strip() if config else "",
+    )
+
+
 def _dev_event_context(provider, memory_writer, registry, state):
     """The ``ctx`` an ``/event`` or ``/schedule`` handler gets.
 
@@ -455,7 +498,13 @@ def _dev_event_context(provider, memory_writer, registry, state):
                 )
             )
 
-    return _DevEventContext(provider, memory_writer, registry, state=state)
+    return _DevEventContext(
+        provider,
+        memory_writer,
+        registry,
+        state=state,
+        config=_dev_config_or_none(),
+    )
 
 
 def _load_handlers(handlers_dir: str) -> tuple[dict, dict]:
@@ -650,18 +699,6 @@ async def _run_loop(entrypoint, phone: str, handlers_dir: str) -> None:
                 async def mark_read(self, *_a, **_kw):
                     pass
 
-            class _DevState:
-                """EventContext.state stub backed by the socialagent_runtime in-memory store."""
-
-                async def get(self, phone, key):
-                    return await _agent_state.get(phone, key)
-
-                async def put(self, phone, key, data, ttl_minutes=43200):
-                    await _agent_state.put(phone, key, data, ttl_minutes)
-
-                async def delete(self, phone, key):
-                    await _agent_state.delete(phone, key)
-
             memory_writer = SocialAgentMemoryWriter(memory_id=DEV_MODE_VALUE)
             try:
                 import socialagent_runtime.scheduler as _sched  # noqa: PLC0415
@@ -670,7 +707,7 @@ async def _run_loop(entrypoint, phone: str, handlers_dir: str) -> None:
             except Exception:  # noqa: BLE001
                 _registry = None
             ctx = _dev_event_context(
-                _DevProvider(), memory_writer, _registry, _DevState()
+                _DevProvider(), memory_writer, _registry, _DevState(_agent_state)
             )
             try:
                 await fn(data, ctx)
@@ -698,6 +735,7 @@ async def _run_loop(entrypoint, phone: str, handlers_dir: str) -> None:
                 console.print(f"[dim]→ selected: {choice}[/dim]")
             pending_buttons = None
 
+        await _record_dev_inbound(phone)
         payload = _build_payload(user_input, phone, msg_type)
 
         # Per-turn: create a fresh callback + token buffer

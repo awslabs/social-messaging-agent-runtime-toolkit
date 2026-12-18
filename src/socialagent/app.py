@@ -156,6 +156,7 @@ class SocialAgentApp:
             after_invoke=self._after_invoke,
             on_media=self._on_media,
             on_status=self._on_status,
+            state=self.state,
         )
 
     def notification_handler(self) -> Callable:

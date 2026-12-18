@@ -15,7 +15,8 @@ or set to the dev-mode sentinel (``__socialagent_dev__``).
 
 A ``pk`` that starts with ``_`` belongs to no user: the scheduler and
 notification Lambdas keep the firing records of schedules under ``_schedule#…``,
-the notification Lambda its schedule cap leases under ``_schedlock#…`` and the
+the notification Lambda its schedule cap leases under ``_schedlock#…``, the
+webhook Lambda its 24-hour inbound window records under ``_inbound#…`` and the
 rate limiter its counters under ``_ratelimit#…``.
 """
 
