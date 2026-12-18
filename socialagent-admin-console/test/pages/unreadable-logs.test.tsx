@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, it, expect, afterEach, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import createWrapper from "@cloudscape-design/components/test-utils/dom";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import LogsPage from "@/pages/logs";
 import OverviewPage from "@/pages/overview";
 import StackDetailPage from "@/pages/stack-detail";
@@ -45,6 +46,31 @@ afterEach(() => {
 });
 
 describe("Logs page", () => {
+  it("ignores a late log search after switching stacks and searching again", async () => {
+    let finish!: () => void;
+    vi.mocked(api.searchLogs)
+      .mockImplementationOnce(() => new Promise((resolve) => {
+        finish = () => resolve({
+          ...PARTIAL,
+          results: [{ timestamp: "2026-01-01T00:00:00Z", logGroup: "old", lambda: "old", message: "old stack log" }],
+        });
+      }))
+      .mockResolvedValueOnce(EMPTY);
+    render(<LogsPage />);
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+    const stack = createWrapper().findSelect()!;
+    stack.openDropdown();
+    await screen.findByText("test-dev");
+    stack.selectOption(2);
+    fireEvent.keyDown(screen.getByPlaceholderText("Filter pattern (optional)"), { key: "Enter" });
+    await screen.findByText("No matching log events");
+    expect(api.searchLogs).toHaveBeenLastCalledWith("test-dev", "", 60);
+    await act(async () => finish());
+    expect(screen.queryByText("old stack log")).toBeNull();
+    expect(screen.queryByText(NAMED)).toBeNull();
+    expect(screen.getByText("No matching log events")).toBeInTheDocument();
+  });
+
   async function search() {
     render(<LogsPage />);
     fireEvent.click(screen.getByRole("button", { name: "Search" }));

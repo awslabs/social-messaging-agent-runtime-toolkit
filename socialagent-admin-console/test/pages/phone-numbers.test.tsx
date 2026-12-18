@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { render, screen, waitFor, fireEvent, within } from "@testing-library/react";
+import { act, render, screen, waitFor, fireEvent, within } from "@testing-library/react";
 import createWrapper from "@cloudscape-design/components/test-utils/dom";
 import PhoneNumbersPage from "@/pages/phone-numbers";
 import { api } from "@/api/client";
@@ -33,6 +33,21 @@ async function openBindAndPickStack() {
 }
 
 describe("Phone numbers page", () => {
+  it("keeps the refreshed list when an older request fails", async () => {
+    let fail!: () => void;
+    vi.mocked(api.listAllPhoneNumbers)
+      .mockImplementationOnce(() => new Promise((_, reject) => {
+        fail = () => reject(new Error("old phone list"));
+      }))
+      .mockResolvedValueOnce([unbound]);
+    render(<PhoneNumbersPage navigate={() => {}} />);
+    fireEvent.click(screen.getByRole("button", { name: "Refresh phone numbers" }));
+    await screen.findByText(unbound.displayPhone);
+    await act(async () => fail());
+    expect(screen.queryByText("Could not load phone numbers")).toBeNull();
+    expect(screen.getByText(unbound.displayPhone)).toBeInTheDocument();
+  });
+
   it("shows a refused list as an error, not as no numbers linked", async () => {
     vi.mocked(api.listAllPhoneNumbers).mockRejectedValue(new Error("Forbidden: Requires 'operator' group membership"));
     render(<PhoneNumbersPage navigate={() => {}} />);

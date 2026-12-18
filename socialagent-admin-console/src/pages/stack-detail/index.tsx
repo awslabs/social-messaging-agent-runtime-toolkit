@@ -21,7 +21,7 @@ import Link from "@cloudscape-design/components/link";
 import ExpandableSection from "@cloudscape-design/components/expandable-section";
 import Popover from "@cloudscape-design/components/popover";
 import ButtonDropdown from "@cloudscape-design/components/button-dropdown";
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { api } from "@/api/client";
 import { deleteEach, deleteFlash, deleteSchedule, deleteStateKey, errorText, problemCounts, type DeleteFlash, type DeleteOutcome } from "@/api/bulk-delete";
 import { PARTIAL_EMPTY_TEXT } from "@/api/log-read";
@@ -264,9 +264,9 @@ export default function StackDetailPage({ stackId: id, navigate: _navigate }: { 
 
       <Tabs activeTabId={activeTab} onChange={({ detail }) => setActiveTab(detail.activeTabId)} tabs={[
         { id: "status", label: "Status", content: <StatusTab data={data} /> },
-        { id: "conversations", label: "Conversations", content: <ConversationsTab stackId={id} /> },
+        { id: "conversations", label: "Conversations", content: <ConversationsTab key={id} stackId={id} /> },
         { id: "schedules", label: "Schedules", content: <SchedulesTab stackId={id} /> },
-        { id: "state", label: "State", content: <StateTab stackId={id} hasStateTable={s.features.state_table} /> },
+        { id: "state", label: "State", content: <StateTab key={id} stackId={id} hasStateTable={s.features.state_table} /> },
         { id: "phone-numbers", label: "Phone numbers", content: <PhoneNumbersTab stackId={id} /> },
         { id: "deploys", label: "Deploys", content: <DeploysTab stackId={id} /> },
         { id: "errors", label: "Errors", content: <ErrorsTab stackId={id} /> },
@@ -408,46 +408,55 @@ function ConversationsTab({ stackId: id }: { stackId: string }) {
   const [flash, setFlash] = useState<{ type: "success" | "error"; content: string }[]>([]);
   const admin = usePermission("admin");
 
+  const latestPage = useRef(0);
+
   // Initial fetch: page 1 with no cursor (page_size 25). Keeps the 10s timeout /
   // inline error behavior for the first page.
   const loadFirstPage = useCallback(() => {
+    const request = ++latestPage.current;
+    setLoadingMore(false);
     setLoadingFirst(true);
     setFirstError(null);
     setPageError(null);
     withTimeout(api.getConversationsPage(id))
       .then((page) => {
+        if (request !== latestPage.current) return;
         setItems(page.conversations);
         setNextToken(page.nextToken);
         setPagesLoaded(1);
       })
       .catch((e: unknown) => {
+        if (request !== latestPage.current) return;
         setItems([]);
         setNextToken(undefined);
         setPagesLoaded(0);
         setFirstError(e instanceof Error ? e.message : "Failed to load conversations");
       })
-      .finally(() => setLoadingFirst(false));
+      .finally(() => { if (request === latestPage.current) setLoadingFirst(false); });
   }, [id]);
 
   useEffect(() => { loadFirstPage(); }, [loadFirstPage]);
 
   // Subsequent fetches pass nextToken as cursor and APPEND results.
   const loadMore = () => {
-    if (!nextToken) return;
+    if (!nextToken || loadingFirst || loadingMore) return;
+    const request = ++latestPage.current;
     setLoadingMore(true);
     setPageError(null);
     withTimeout(api.getConversationsPage(id, nextToken))
       .then((page) => {
+        if (request !== latestPage.current) return;
         setItems((prev) => [...prev, ...page.conversations]);
         setNextToken(page.nextToken);
         setPagesLoaded((n) => n + 1);
       })
       .catch((e: unknown) => {
+        if (request !== latestPage.current) return;
         // A failure on any page after the first shows an inline
         // error without navigating away; already-loaded items stay visible.
         setPageError(e instanceof Error ? e.message : "Failed to load more conversations");
       })
-      .finally(() => setLoadingMore(false));
+      .finally(() => { if (request === latestPage.current) setLoadingMore(false); });
   };
 
   const handleDeleteOne = () => {
@@ -493,7 +502,7 @@ function ConversationsTab({ stackId: id }: { stackId: string }) {
           header={<Header variant="h2" counter={`(${items.length})`}
             actions={<SpaceBetween direction="horizontal" size="xs">
               <Button variant="normal" loading={deletingAll} onClick={() => setConfirmDeleteAll(true)} disabled={items.length === 0 || !admin.allowed} disabledReason={admin.reason}>Delete all</Button>
-              <Button iconName="refresh" variant="icon" onClick={loadFirstPage} />
+              <Button iconName="refresh" variant="icon" ariaLabel="Refresh conversations" onClick={loadFirstPage} />
             </SpaceBetween>}
           >Conversations</Header>}
           items={items}

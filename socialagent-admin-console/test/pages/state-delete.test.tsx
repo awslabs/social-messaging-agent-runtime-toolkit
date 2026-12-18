@@ -83,6 +83,18 @@ describe("Deleting state keys", () => {
     expect(api.deleteStateKey).toHaveBeenCalledTimes(KEYS.length);
   });
 
+  it("clears the state selection and confirmation on a stack change", async () => {
+    vi.mocked(api.getState).mockResolvedValueOnce(entries()).mockResolvedValueOnce([]);
+    const view = render(<StackDetailPage stackId="test-dev" navigate={() => {}} />);
+    fireEvent.click(await screen.findByRole("tab", { name: "State" }));
+    await askToDeleteEveryKey();
+    expect(deleteKeysModal().isVisible()).toBe(true);
+    view.rerender(<StackDetailPage stackId="other-dev" navigate={() => {}} />);
+    expect(await screen.findByRole("button", { name: "Delete selected (0)" })).toBeDisabled();
+    expect(deleteKeysModal().isVisible()).toBe(false);
+    expect(api.deleteStateKey).not.toHaveBeenCalled();
+  });
+
   it("the stack's State tab reports a key that was already gone as not found", async () => {
     vi.mocked(api.getState).mockResolvedValue(entries());
     answerEachDifferently();

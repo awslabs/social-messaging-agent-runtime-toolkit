@@ -15,7 +15,7 @@ import Flashbar from "@cloudscape-design/components/flashbar";
 import CopyToClipboard from "@cloudscape-design/components/copy-to-clipboard";
 import Link from "@cloudscape-design/components/link";
 import Popover from "@cloudscape-design/components/popover";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { api } from "@/api/client";
 import { errorText } from "@/api/bulk-delete";
 import { usePermission } from "@/hooks/use-groups";
@@ -38,13 +38,19 @@ export default function PhoneNumbersPage({ navigate }: { navigate: (h: string) =
   const [unbindTarget, setUnbindTarget] = useState<GlobalPhoneNumber | null>(null);
   const [unbinding, setUnbinding] = useState(false);
 
+  const latestLoad = useRef(0);
   const load = () => {
+    const request = ++latestLoad.current;
     setLoading(true);
     setLoadError(null);
     Promise.all([api.listAllPhoneNumbers(), api.listStacks()])
-      .then(([nums, ss]) => { setNumbers(nums); setStacks(ss); })
-      .catch((e) => setLoadError(errorText(e)))
-      .finally(() => setLoading(false));
+      .then(([nums, ss]) => {
+        if (request !== latestLoad.current) return;
+        setNumbers(nums);
+        setStacks(ss);
+      })
+      .catch((e) => { if (request === latestLoad.current) setLoadError(errorText(e)); })
+      .finally(() => { if (request === latestLoad.current) setLoading(false); });
   };
 
   useEffect(load, []);
@@ -175,7 +181,7 @@ export default function PhoneNumbersPage({ navigate }: { navigate: (h: string) =
         loadingText="Loading phone numbers..."
         header={<Header variant="awsui-h1-sticky" counter={`(${numbers.length})`}
           description="Every WhatsApp phone number linked in EUM Social in the console's region, and the stack whose registry entry names it."
-          actions={<Button iconName="refresh" onClick={load} />}
+          actions={<Button iconName="refresh" ariaLabel="Refresh phone numbers" onClick={load} />}
         >Phone numbers</Header>}
         items={numbers}
         columnDefinitions={[

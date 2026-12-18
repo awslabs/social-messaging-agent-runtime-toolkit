@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { render, screen, waitFor, fireEvent } from "@testing-library/react";
+import { act, render, screen, waitFor, fireEvent } from "@testing-library/react";
 import createWrapper from "@cloudscape-design/components/test-utils/dom";
 import StackDetailPage from "@/pages/stack-detail";
 import { api } from "@/api/client";
@@ -57,6 +57,23 @@ describe("Stack Detail", () => {
     vi.mocked(api.getConversationsPage).mockResolvedValue({ conversations: [] });
   });
 
+  it("discards a page from the previous stack before it can supply a row action", async () => {
+    let finish!: () => void;
+    vi.mocked(api.getConversationsPage)
+      .mockImplementationOnce(() => new Promise((resolve) => {
+        finish = () => resolve({ conversations: [makeConversation("old")] });
+      }))
+      .mockResolvedValueOnce({ conversations: [{ ...makeConversation("new"), stack: "other-dev" }] });
+    const view = render(<StackDetailPage stackId="test-dev" navigate={() => {}} />);
+    fireEvent.click(await screen.findByRole("tab", { name: "Conversations" }));
+    await waitFor(() => expect(finish).toBeDefined());
+    view.rerender(<StackDetailPage stackId="other-dev" navigate={() => {}} />);
+    await screen.findByText("hash-new");
+    await act(async () => finish());
+    expect(screen.queryByText("hash-old")).toBeNull();
+    expect(screen.getByText("hash-new")).toBeInTheDocument();
+  });
+
   it("renders stack summary", async () => {
     render(<StackDetailPage stackId="test-dev" navigate={() => {}} />);
     await waitFor(() => { expect(screen.getByText("Stack summary")).toBeInTheDocument(); });
@@ -97,6 +114,24 @@ describe("Stack Detail", () => {
   describe("Conversations tab pagination", () => {
     beforeEach(() => {
       vi.mocked(api.getConversationsPage).mockReset();
+    });
+
+    it("ignores an older load-more page after a refresh", async () => {
+      let finish!: () => void;
+      vi.mocked(api.getConversationsPage)
+        .mockResolvedValueOnce({ conversations: [makeConversation("first")], nextToken: "next" })
+        .mockImplementationOnce(() => new Promise((resolve) => {
+          finish = () => resolve({ conversations: [makeConversation("late")] });
+        }))
+        .mockResolvedValueOnce({ conversations: [makeConversation("fresh")] });
+      render(<StackDetailPage stackId="test-dev" navigate={() => {}} />);
+      fireEvent.click(await screen.findByRole("tab", { name: "Conversations" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Load more" }));
+      fireEvent.click(screen.getByRole("button", { name: "Refresh conversations" }));
+      await screen.findByText("hash-fresh");
+      await act(async () => finish());
+      expect(screen.queryByText("hash-late")).toBeNull();
+      expect(screen.getByText("hash-fresh")).toBeInTheDocument();
     });
 
     it("shows an enabled 'Load more' control when nextToken is present", async () => {

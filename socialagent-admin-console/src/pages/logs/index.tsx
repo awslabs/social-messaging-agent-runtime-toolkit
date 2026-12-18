@@ -1,7 +1,7 @@
 // Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 // SPDX-License-Identifier: Apache-2.0
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import Table from "@cloudscape-design/components/table";
 import Header from "@cloudscape-design/components/header";
 import SpaceBetween from "@cloudscape-design/components/space-between";
@@ -36,7 +36,20 @@ export default function LogsPage() {
   const [error, setError] = useState<string | null>(null);
   const [searched, setSearched] = useState(false);
 
+  const latestSearch = useRef(0);
+
+  const changeStack = (next: typeof stack) => {
+    latestSearch.current++;
+    setStack(next);
+    setResults([]);
+    setUnreadable([]);
+    setError(null);
+    setLoading(false);
+    setSearched(false);
+  };
+
   const search = async () => {
+    const request = ++latestSearch.current;
     setLoading(true);
     setError(null);
     try {
@@ -44,15 +57,19 @@ export default function LogsPage() {
       // is "all", so map it back to "" before the request.
       const stackId = stack.value === "all" ? "" : stack.value;
       const read = await api.searchLogs(stackId, query.trim(), Number(window.value));
+      if (request !== latestSearch.current) return;
       setResults(read.results);
       setUnreadable(read.unreadable);
     } catch (e) {
+      if (request !== latestSearch.current) return;
       setError(e instanceof Error ? e.message : "Log search failed");
       setResults([]);
       setUnreadable([]);
     } finally {
-      setLoading(false);
-      setSearched(true);
+      if (request === latestSearch.current) {
+        setLoading(false);
+        setSearched(true);
+      }
     }
   };
 
@@ -66,7 +83,7 @@ export default function LogsPage() {
             inlineLabelText="Stack"
             selectedOption={stack}
             options={stackOptions ?? [{ label: "All stacks", value: "all" }]}
-            onChange={({ detail }) => setStack(detail.selectedOption as { label: string; value: string })}
+            onChange={({ detail }) => changeStack(detail.selectedOption as typeof stack)}
           />
           <Select
             inlineLabelText="Time window"
