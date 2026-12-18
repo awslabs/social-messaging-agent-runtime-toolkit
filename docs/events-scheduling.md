@@ -63,7 +63,9 @@ curl -X POST https://your-api-id.execute-api.us-east-1.amazonaws.com/dev/events 
   }'
 ```
 
-Returns `400` if no handler is registered for the `event_type`.
+API Gateway forwards the request body to SNS and replies `200` with `{"status":"accepted"}` without waiting for the event Lambda. This acknowledges receipt, not that the event was valid or that a handler ran successfully.
+
+A body that is not valid JSON or an `event_type` with no registered handler can still get this response. The Lambda does not run a handler in either case; it logs `No handler registered for event_type` and its `400` result is not sent back to the HTTP caller. If an accepted request has no effect, check the event Lambda's CloudWatch logs and make sure the body is valid JSON and names a registered `event_type`.
 
 ## EventContext API
 
