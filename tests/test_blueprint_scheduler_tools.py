@@ -552,22 +552,27 @@ def test_the_visit_reminder_records_its_delivery_right_after_the_template_goes_o
     minutes late, delivered inside the asking turn before the tool read state,
     then has nothing to close the question with, and the reply cancels the visit."""
     import asyncio
+    from types import SimpleNamespace
 
     handler = _visit_reminder_handler(monkeypatch)
     calls: list = []
+    now = 100
+    monkeypatch.setitem(handler.__globals__, "time", SimpleNamespace(time=lambda: now))
 
     class FakeState:
         async def delete(self, phone, key):
             calls.append("delete")
 
         async def put(self, phone, key, data, ttl_minutes=None):
-            calls.append("put")
+            calls.append(("put", data["at"]))
 
     class FakeCtx:
         state = FakeState()
 
         async def send_template(self, phone, name, params, language="en"):
+            nonlocal now
             calls.append("template")
+            now = 125
 
         async def send_message(self, phone, msg, memory_text=""):
             calls.append("message")
@@ -589,7 +594,7 @@ def test_the_visit_reminder_records_its_delivery_right_after_the_template_goes_o
             FakeCtx(),
         )
     )
-    assert calls == ["delete", "template", "put", "message", "memory"]
+    assert calls == ["delete", "template", ("put", 125), "message", "memory"]
 
 
 _REMINDER_PAYLOAD = {
@@ -603,8 +608,8 @@ _REMINDER_PAYLOAD = {
 
 def test_the_visit_reminder_survives_a_failed_delivery_marker(monkeypatch, caplog):
     """The marker is best-effort: a state write that fails after the template is
-    out logs a warning and the handler returns, so a retried invocation does not
-    send the reminder again. The tool then falls back to the fixed window."""
+    out logs a warning instead of sending a delivered reminder to the dead-letter
+    queue. The tool then falls back to the fixed window."""
     import asyncio
     import logging
 
@@ -638,8 +643,8 @@ def test_the_visit_reminder_writes_no_marker_when_the_template_send_fails(
     monkeypatch,
 ):
     """A send that raises is no delivery: the marker is not written (the tool's
-    fixed window then stands in) and the error propagates, so the invocation is
-    retried."""
+    fixed window then stands in) and the error propagates to the dead-letter
+    queue. The scheduler Lambda does not retry the invocation."""
     import asyncio
 
     handler = _visit_reminder_handler(monkeypatch)

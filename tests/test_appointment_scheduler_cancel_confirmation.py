@@ -221,6 +221,8 @@ def sequence(steps, booking=BOOKING, same_message=False, age_seconds=0):
             # record was written after the handler's delete and after reminder_at
             now = int(time.time())
             store[(PHONE, "cancel_pending")]["asked_at"] = now + step["clock"]["asked"]
+            if "turn" in step["clock"]:
+                store[(PHONE, "cancel_pending")]["asked_turn_at"] = now + step["clock"]["turn"]
             booking = {**booking, "reminder_at": now + step["clock"]["reminder"]}
             store[(PHONE, "booking")] = dict(booking)
             continue
@@ -431,6 +433,7 @@ cases = {
     "reminder_late_then_si_gracias": sequence([ASK_ES, {"clock": {"asked": -153, "reminder": -180}}, "Sí, gracias"], ES),
     "reminder_late_then_tap_yes_cancel": sequence([ASK, {"clock": {"asked": -153, "reminder": -180}}, tap("Yes, cancel")]),
     "reminder_late_then_yes_cancel_it": sequence([ASK, {"clock": {"asked": -153, "reminder": -180}}, "yes cancel it"]),
+    "reminder_during_slow_turn": sequence([ASK_ES, {"clock": {"asked": -50, "turn": -70, "reminder": -180}}, "Sí, gracias"]),
     "reminder_past_grace_then_yes": sequence([ASK, {"clock": {"asked": -59, "reminder": -180}}, "yes"]),
     "reminder_grace_edge_then_yes": sequence([ASK, {"clock": {"asked": -60, "reminder": -180}}, "yes"]),
     # the reminder is due in a second and the question was asked now: live
@@ -1158,6 +1161,10 @@ def test_a_reminder_that_fired_late_closes_a_question_asked_within_the_grace_win
     _never_cancelled(c, "late reminder then sí gracias")
     assert len(c["sent"]) == 1 and c["booking_left"] and not c["pending_left"]
     assert c["puts"] == [["cancel_pending", 30]]
+    c = out["reminder_during_slow_turn"]
+    assert _statuses(c) == ["confirmation_requested", "declined"], c["outs"]
+    _never_cancelled(c, "asking turn straddled the end of the grace window")
+    assert c["booking_left"] and not c["pending_left"]
     c = out["reminder_grace_edge_then_yes"]
     assert _statuses(c) == ["confirmation_requested", "declined"], c["outs"]
     _never_cancelled(c, "yes at the edge of the window")
@@ -2049,10 +2056,10 @@ def test_a_business_side_cancellation_clears_the_pending_question(monkeypatch):
     )
     assert calls == [
         ("get", "booking"),
-        ("delete", "booking"),
+        ("cancel_schedule", "reminder-15555550100"),
         ("delete", "cancel_pending"),
         ("delete", "reminder_sent"),
-        ("cancel_schedule", "reminder-15555550100"),
+        ("delete", "booking"),
         ("memory", True),
         ("template", "visit_cancelled_by_business", ["Garden House", "flooding"]),
     ]

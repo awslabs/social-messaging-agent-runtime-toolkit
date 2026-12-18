@@ -29,13 +29,14 @@ async def handle_visit_cancelled(event: dict, ctx: EventContext) -> None:
 
     booking = await ctx.state.get(phone, "booking")
     if booking:
-        await ctx.state.delete(phone, "booking")
+        # Keep the booking until cleanup succeeds so a retry can find it.
+        digits = "".join(c for c in phone if c.isdigit())
+        await ctx.cancel_schedule(f"reminder-{digits}")
         # A cancellation question the agent asked about this booking is moot now,
         # and so is the record of when its reminder was delivered.
         await ctx.state.delete(phone, "cancel_pending")
         await ctx.state.delete(phone, "reminder_sent")
-        digits = "".join(c for c in phone if c.isdigit())
-        await ctx.cancel_schedule(f"reminder-{digits}")
+        await ctx.state.delete(phone, "booking")
         await ctx.write_to_memory(
             phone,
             f"[System: viewing of {listing} was cancelled by the business."

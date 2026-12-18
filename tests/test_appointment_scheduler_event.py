@@ -81,3 +81,35 @@ def test_a_business_cancellation_finds_the_booking_however_the_number_is_written
     assert (STORED, "booking") not in ctx.state.items
     assert ctx.cancelled == ["reminder-525555550100"]
     assert ctx.memory == [STORED] and ctx.templates == [STORED]
+
+
+@pytest.mark.parametrize("failure", ["schedule", "cancel_pending", "reminder_sent"])
+def test_business_cancellation_can_resume_after_cleanup_fails(monkeypatch, failure):
+    handler = _visit_cancelled_handler(monkeypatch)
+    ctx = FakeCtx()
+    event = {"phone": STORED}
+    for key in ("cancel_pending", "reminder_sent"):
+        ctx.state.items[STORED, key] = True
+
+    async def fail_schedule(schedule_id):
+        raise RuntimeError("schedule")
+
+    async def fail_delete(phone, key):
+        if key == failure:
+            raise RuntimeError(key)
+        await FakeState.delete(ctx.state, phone, key)
+
+    with monkeypatch.context() as patch:
+        if failure == "schedule":
+            patch.setattr(ctx, "cancel_schedule", fail_schedule)
+        else:
+            patch.setattr(ctx.state, "delete", fail_delete)
+        with pytest.raises(RuntimeError, match=failure):
+            asyncio.run(handler(event, ctx))
+
+    assert (STORED, "booking") in ctx.state.items
+    assert ctx.templates == []
+    asyncio.run(handler(event, ctx))
+    assert ctx.cancelled[-1] == "reminder-525555550100"
+    assert ctx.state.items == {}
+    assert ctx.templates == [STORED]

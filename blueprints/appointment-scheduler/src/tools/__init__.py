@@ -350,8 +350,8 @@ def _asked_by(pending, booking: dict) -> list[str]:
 def _delivered_at(reminder_sent) -> float | None:
     """When the `reminder_sent` marker says a visit reminder was delivered, or None.
 
-    The reminder handler writes the marker the moment the template is out: ``at``,
-    the moment, and ``booking``, the key of the booking it was about (see
+    The handler records ``at`` after ``send_template`` returns, including its memory
+    write, and ``booking``, the key of the booking it was about (see
     _marker_about). A marker without a numeric ``at`` is no marker.
     """
     if not isinstance(reminder_sent, dict):
@@ -380,8 +380,8 @@ def _reminder_closed(
 
     The reminder invites "Sí, gracias" or "Yes, thanks", which are on the yes list, so
     a question the reminder found open is over. With a delivery marker
-    (_delivered_at) that is any question whose asking turn began at or before the
-    delivery, less CLOCK_SKEW_SECONDS: the record carries when the turn began
+    (_delivered_at) that is any question whose asking turn began no later than
+    CLOCK_SKEW_SECONDS after delivery: the record carries when the turn began
     (``asked_turn_at``, taken before the turn read anything), so it does not matter
     whether the handler's delete and marker landed before or after the tool read
     state inside that turn, or what either clock said (EventBridge Scheduler has no
@@ -392,7 +392,7 @@ def _reminder_closed(
     turn began speaks for the question only when it is about this booking
     (_marker_about): the question then came after the reminder and is live. Another
     booking's earlier marker is no marker. Without one (the state table is off, so
-    the handler could not write it), the fallback is any question asked at or before
+    the handler could not write it), the fallback closes a question whose asking turn began by
     ``booking["reminder_at"]`` plus REMINDER_GRACE_SECONDS, once the reminder has
     come due.
     """
@@ -402,12 +402,12 @@ def _reminder_closed(
         asked_at = float(pending.get("asked_at", 0))
     except (TypeError, ValueError):
         return False
+    try:
+        asked_turn_at = float(pending.get("asked_turn_at", asked_at))
+    except (TypeError, ValueError):
+        asked_turn_at = asked_at
     delivered = _delivered_at(reminder_sent)
     if delivered is not None:
-        try:
-            asked_turn_at = float(pending.get("asked_turn_at", asked_at))
-        except (TypeError, ValueError):
-            asked_turn_at = asked_at
         if delivered >= asked_turn_at - CLOCK_SKEW_SECONDS:
             return True
         if _marker_about(reminder_sent, booking):
@@ -418,7 +418,10 @@ def _reminder_closed(
         return False
     if now is None:
         now = time.time()
-    return asked_at <= reminder_at + REMINDER_GRACE_SECONDS and now >= reminder_at
+    return (
+        min(asked_at, asked_turn_at) <= reminder_at + REMINDER_GRACE_SECONDS
+        and now >= reminder_at
+    )
 
 
 def _pending_applies(
@@ -433,11 +436,10 @@ def _pending_applies(
     message without an id ("cancel it" twice in one turn, or a caller that sends no
     metadata) re-asks instead of cancelling before the card was seen.
 
-    For a typed answer (*tapped* False) the visit reminder must not have closed the
-    question (_reminder_closed): the reminder's recorded delivery (*reminder_sent*)
-    is at or after the moment the asking turn began, or, without that record, the
-    question was asked before ``booking["reminder_at"]`` or within the grace window
-    after it, and answered once the reminder was due. A tap on the card's own button
+    For typed text, the reminder closes the question if the asking turn began
+    no later than ``CLOCK_SKEW_SECONDS`` after the recorded delivery. Without a
+    marker, it closes the question once the reminder is due if the turn began
+    by the end of the grace window (_reminder_closed). A tap on the card's button
     is not subject to this rule, with or without an id; it answers while the record
     stands, and the reminder handler deletes the record, so after that the tap asks
     afresh.
