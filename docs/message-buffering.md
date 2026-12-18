@@ -34,12 +34,13 @@ INBOUND (per message, synchronous):
 
 FLUSH (fires ~window seconds later):
   SQS (delayed) → webhook Lambda (second event source)
+                 ├─ take sender lease (retry SQS delivery if busy)
                  ├─ should_flush(phone, seq)?
                  │     ├─ superseded (a newer message bumped the token) → drop
                  │     ├─ buffer empty (already flushed)               → drop
                  │     └─ window elapsed / max-wait → combine buffered messages →
                  │                                     invoke agent once
-                 │                                     → send reply → clear the flushed snapshot
+                 │                                     → send reply → clear snapshot → release lease
 ```
 
 ### The generation token
@@ -60,6 +61,10 @@ always resets from the *last* message (timer-reset semantics).
 If a user keeps typing forever, the window keeps resetting and they'd never get
 a response. `buffer_max_wait_seconds` (default 45) forces a flush once the
 *oldest* buffered message exceeds the cap, even if newer messages exist.
+
+### Overlapping flushes
+
+Each sender has a DynamoDB lease that covers the snapshot read, the agent turn, and removal of the consumed messages. A flush that arrives while its sender is leased is retried by SQS after the queue's visibility timeout. On retry it reads the current buffer, so the follow-up can run without replaying the previous snapshot. This applies to a max-wait flush too. If an invocation crashes, its lease expires automatically so a later SQS retry can take over.
 
 ### Storage
 
@@ -118,7 +123,7 @@ environment variables directly.
 - **A text that cannot be buffered gets the generic error.** If storing it in DynamoDB or scheduling its flush on SQS fails (after botocore's own retries), the webhook sends the configured `generic` error message so the user can send it again. Lambda does not retry the SNS event, so without that message the text would go unanswered. A text stored before its flush failed to schedule goes out with the user's next message.
 - **One response per burst** — the agent sees the combined prompt and replies
   once.
-- **A burst that continues while the agent is replying gets a second reply to its start.** A flush removes the messages it read from the buffer only after the agent's turn and the reply, so when a follow-up's window ends while that turn is still running (a turn can take longer than the default 5-second window), the follow-up's flush reads the earlier messages again, and the agent answers them a second time together with the follow-up. Any side effect of the first turn can then run twice. A follow-up tracks the fix.
+- **A follow-up can wait for SQS redelivery.** If it flushes during an active turn, the queue's visibility timeout can add to the debounce window. If DynamoDB fails to retire a snapshot after the response was sent, SQS can also retry that snapshot.
 
 ### Media messages
 
@@ -129,7 +134,9 @@ Only text messages are buffered; the webhook passes media, location and interact
 ## Cost
 
 Per buffered message: one DynamoDB `UpdateItem` + `PutItem`, one SQS
-`SendMessage`; per flush: a DynamoDB `Query` + `BatchWriteItem` and one runtime
+`SendMessage`; a successful flush acquires and releases the lease with two
+`UpdateItem` calls, reads the snapshot with a consistent `Query` and its
+generation with a consistent `GetItem`, then uses `BatchWriteItem` and one runtime
 invocation. This is far cheaper than one runtime invocation *per fragment* —
 the whole point of the feature.
 

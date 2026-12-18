@@ -567,52 +567,50 @@ async def _handle_flush(
         if not phone or seq is None:
             continue
 
-        decision = await buffer.should_flush(phone, int(seq), time.time())
-        if not decision.should_flush:
-            logger.info(
-                "buffer flush skipped phone=%s reason=%s",
-                mask_phone(phone),
-                decision.reason,
-            )
-            continue
+        # SQS redelivers a record if another invocation has the sender's
+        # lease. The event source uses a batch size of one.
+        async with buffer.flush_lease(phone):
+            decision = await buffer.should_flush(phone, int(seq), time.time())
+            if not decision.should_flush:
+                logger.info(
+                    "buffer flush skipped phone=%s reason=%s",
+                    mask_phone(phone),
+                    decision.reason,
+                )
+                continue
 
-        prompt = combine_prompt(decision.messages)
-        message = _synth_flush_message(phone, decision.messages, prompt)
-        try:
-            payload = _build_socialagent_payload(message, config, prompt)
-            if before_invoke:
-                payload = await before_invoke(message, payload)
-        except Exception:
-            logger.exception(
-                "buffer flush: payload build / before_invoke failed for %s",
-                mask_phone(phone),
-            )
-            await _send_response(provider, phone, errors["generic"])
-            # Snapshot only, for the same reason as the flush path below.
-            await buffer.clear_flushed(phone, decision.messages)
-            continue
+            prompt = combine_prompt(decision.messages)
+            message = _synth_flush_message(phone, decision.messages, prompt)
+            try:
+                payload = _build_socialagent_payload(message, config, prompt)
+                if before_invoke:
+                    payload = await before_invoke(message, payload)
+            except Exception:
+                logger.exception(
+                    "buffer flush: payload build / before_invoke failed for %s",
+                    mask_phone(phone),
+                )
+                await _send_response(provider, phone, errors["generic"])
+                # Snapshot only, for the same reason as the flush path below.
+                await buffer.clear_flushed(phone, decision.messages)
+                continue
 
-        try:
-            await _invoke_and_respond(
-                config, provider, phone, payload, errors, after_invoke, message, context
-            )
-        finally:
-            # Retire only this flush's snapshot, not the whole partition. The
-            # invoke above takes 5-30s and nothing locks the phone, so a follow-up
-            # sent while the bot is "typing" lands in the buffer meanwhile; a full
-            # purge deleted it unprocessed, and the flush that would have handled
-            # it then found an empty buffer — a silent loss window at the end of
-            # every buffered turn.
-            #
-            # Clearing after the attempt keeps SQS at-least-once redelivery from
-            # re-running a flush that already replied. Remaining trade-offs:
-            #   • invoke fails  → snapshot cleared, no reply, no retry (user resends)
-            #   • invoke ok, clear fails → exception propagates, SQS redelivers,
-            #     and since the snapshot is still buffered this can produce a
-            #     duplicate reply. Low probability (DynamoDB delete is reliable);
-            #     fully avoiding it would require idempotency keys on send.
-            await buffer.clear_flushed(phone, decision.messages)
-        logger.debug("buffer flushed for %s (seq=%s)", mask_phone(phone), seq)
+            try:
+                await _invoke_and_respond(
+                    config,
+                    provider,
+                    phone,
+                    payload,
+                    errors,
+                    after_invoke,
+                    message,
+                    context,
+                )
+            finally:
+                # Follow-up messages were buffered during the turn. Retire only
+                # this snapshot before allowing another flush to read the buffer.
+                await buffer.clear_flushed(phone, decision.messages)
+            logger.debug("buffer flushed for %s (seq=%s)", mask_phone(phone), seq)
     return {"statusCode": 200, "body": "ok"}
 
 
