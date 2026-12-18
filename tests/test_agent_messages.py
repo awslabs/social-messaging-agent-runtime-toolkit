@@ -117,11 +117,17 @@ def test_location_no_name_address() -> None:
 # ── notify.send_message ───────────────────────────────────────────────────────
 
 
-@pytest.mark.asyncio
-async def test_send_message_dev_mode(monkeypatch: pytest.MonkeyPatch) -> None:
-    """send_message adds to dev inbox in dev mode."""
+@pytest.fixture
+def dev_inbox(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("NOTIFICATION_LAMBDA_ARN", "__socialagent_dev__")
-    notify_mod._DEV_INBOX_PATH.unlink(missing_ok=True)
+    monkeypatch.setattr(notify_mod, "_DEV_INBOX_DIR", tmp_path)
+    monkeypatch.setattr(notify_mod, "_DEV_INBOX_PATH", tmp_path / "inbox.json")
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("dev_inbox")
+async def test_send_message_dev_mode() -> None:
+    """send_message adds to dev inbox in dev mode."""
     msg = messages_mod.image("https://example.com/img.jpg")
     await notify_mod.send_message("+521", msg, memory_text="photo")
     assert any(
@@ -131,12 +137,9 @@ async def test_send_message_dev_mode(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.asyncio
-async def test_send_message_default_memory_text(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+@pytest.mark.usefixtures("dev_inbox")
+async def test_send_message_default_memory_text() -> None:
     """send_message with no memory_text stores empty string in dev inbox."""
-    monkeypatch.setenv("NOTIFICATION_LAMBDA_ARN", "__socialagent_dev__")
-    notify_mod._DEV_INBOX_PATH.unlink(missing_ok=True)
     await notify_mod.send_message(
         "+521", messages_mod.audio("https://example.com/a.ogg")
     )

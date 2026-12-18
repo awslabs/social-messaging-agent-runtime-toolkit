@@ -46,8 +46,12 @@ _requires_agent_pkg = pytest.mark.skipif(
 )
 
 
-def _clear_dev_store() -> None:
-    state_mod._DEV_STATE_PATH.unlink(missing_ok=True)
+@pytest.fixture(autouse=True)
+def _isolate_dev_files(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Keep runtime tests out of the local agent's state and inbox."""
+    monkeypatch.setattr(state_mod, "_DEV_STATE_PATH", tmp_path / "state.json")
+    monkeypatch.setattr(notify_mod, "_DEV_INBOX_DIR", tmp_path)
+    monkeypatch.setattr(notify_mod, "_DEV_INBOX_PATH", tmp_path / "inbox.json")
 
 
 # ── state ─────────────────────────────────────────────────────────────────────
@@ -56,7 +60,6 @@ def _clear_dev_store() -> None:
 @pytest.mark.asyncio
 async def test_state_put_and_get(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("STATE_TABLE_NAME", "__socialagent_dev__")
-    _clear_dev_store()
     await state_mod.put("+521", "key", {"val": 1})
     assert await state_mod.get("+521", "key") == {"val": 1}
 
@@ -64,14 +67,12 @@ async def test_state_put_and_get(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.mark.asyncio
 async def test_state_get_missing_returns_none(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("STATE_TABLE_NAME", "__socialagent_dev__")
-    _clear_dev_store()
     assert await state_mod.get("+521", "nonexistent") is None
 
 
 @pytest.mark.asyncio
 async def test_state_delete(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("STATE_TABLE_NAME", "__socialagent_dev__")
-    _clear_dev_store()
     await state_mod.put("+521", "k", "v")
     await state_mod.delete("+521", "k")
     assert await state_mod.get("+521", "k") is None
@@ -80,7 +81,6 @@ async def test_state_delete(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.mark.asyncio
 async def test_state_keys_scoped_by_phone(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("STATE_TABLE_NAME", "__socialagent_dev__")
-    _clear_dev_store()
     await state_mod.put("+521", "k", "a")
     await state_mod.put("+522", "k", "b")
     assert await state_mod.get("+521", "k") == "a"
@@ -90,7 +90,6 @@ async def test_state_keys_scoped_by_phone(monkeypatch: pytest.MonkeyPatch) -> No
 @pytest.mark.asyncio
 async def test_state_overwrite(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("STATE_TABLE_NAME", "__socialagent_dev__")
-    _clear_dev_store()
     await state_mod.put("+521", "k", "old")
     await state_mod.put("+521", "k", "new")
     assert await state_mod.get("+521", "k") == "new"
@@ -101,7 +100,6 @@ async def test_compare_and_set_creates_when_absent(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("STATE_TABLE_NAME", "__socialagent_dev__")
-    _clear_dev_store()
     result = await state_mod.compare_and_set("+521", "op_id", None, lambda: "op-1")
     assert result == "op-1"
     assert await state_mod.get("+521", "op_id") == "op-1"
@@ -112,7 +110,6 @@ async def test_compare_and_set_converges_on_mismatch(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("STATE_TABLE_NAME", "__socialagent_dev__")
-    _clear_dev_store()
     await state_mod.put("+521", "op_id", "existing")
     # expected=None means "only if absent" — since a value already exists,
     # the caller loses the race and gets back the current value unchanged.
@@ -126,7 +123,6 @@ async def test_compare_and_set_rejects_dict_expected(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("STATE_TABLE_NAME", "__socialagent_dev__")
-    _clear_dev_store()
     with pytest.raises(TypeError, match="scalar"):
         await state_mod.compare_and_set("+521", "k", {"step": 1}, lambda: "v")
 
@@ -136,7 +132,6 @@ async def test_compare_and_set_rejects_list_expected(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("STATE_TABLE_NAME", "__socialagent_dev__")
-    _clear_dev_store()
     with pytest.raises(TypeError, match="scalar"):
         await state_mod.compare_and_set("+521", "k", [1, 2], lambda: "v")
 
@@ -147,7 +142,6 @@ async def test_compare_and_set_rejects_list_expected(
 @pytest.mark.asyncio
 async def test_notify_send_text_dev_mode(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("NOTIFICATION_LAMBDA_ARN", "__socialagent_dev__")
-    notify_mod._DEV_INBOX_PATH.unlink(missing_ok=True)
     await notify_mod.send_text("+521", "Hola")
     assert any(
         m["type"] == "text" and m["text"] == "Hola"
@@ -158,7 +152,6 @@ async def test_notify_send_text_dev_mode(monkeypatch: pytest.MonkeyPatch) -> Non
 @pytest.mark.asyncio
 async def test_notify_send_template_dev_mode(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("NOTIFICATION_LAMBDA_ARN", "__socialagent_dev__")
-    notify_mod._DEV_INBOX_PATH.unlink(missing_ok=True)
     await notify_mod.send_template("+521", "welcome", ["Ana"])
     assert any(
         m["name"] == "welcome" and "Ana" in m["params"]
@@ -169,7 +162,6 @@ async def test_notify_send_template_dev_mode(monkeypatch: pytest.MonkeyPatch) ->
 @pytest.mark.asyncio
 async def test_notify_no_arn_falls_back_to_dev(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("NOTIFICATION_LAMBDA_ARN", raising=False)
-    notify_mod._DEV_INBOX_PATH.unlink(missing_ok=True)
     await notify_mod.send_text("+521", "hi")
     assert any(m["text"] == "hi" for m in notify_mod._dev_inbox_read_all())
 
@@ -244,13 +236,11 @@ async def test_scheduler_dev_mode_lists_what_it_scheduled(
 
 @pytest.mark.asyncio
 async def test_scheduler_dev_mode_sends_skip_the_turn_queue(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A schedule made from a tool fires out-of-band, as a deployed one does:
     its sends reach the phone named through the dev inbox, not the turn's
     outbound queue, which goes to the current user."""
-    monkeypatch.setattr(notify_mod, "_DEV_INBOX_DIR", tmp_path)
-    monkeypatch.setattr(notify_mod, "_DEV_INBOX_PATH", tmp_path / "inbox.json")
     monkeypatch.setattr(scheduler_mod, "_dev_registry", None)
 
     async def handler(data, ctx):
@@ -345,7 +335,7 @@ async def test_scheduler_dev_mode_handler_schedule_returns_the_deployed_id(
 
 @pytest.mark.asyncio
 async def test_scheduler_dev_mode_runs_the_appointment_reminder_handler(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The appointment-scheduler blueprint books a visit by scheduling its
     visit_reminder handler, which under `socialagent dev` runs at once against
@@ -358,7 +348,6 @@ async def test_scheduler_dev_mode_runs_the_appointment_reminder_handler(
     blueprint = Path(__file__).parent.parent / "blueprints" / "appointment-scheduler"
     for key, value in dev._DEV_ENV.items():
         monkeypatch.setenv(key, value)
-    monkeypatch.setattr(state_mod, "_DEV_STATE_PATH", tmp_path / "state.json")
     # Blueprints are copied file by file, so keep __pycache__ out of the tree.
     monkeypatch.setattr(sys, "dont_write_bytecode", True)
     # Handlers ship without src/, so load them with nothing else on the path.
@@ -371,8 +360,6 @@ async def test_scheduler_dev_mode_runs_the_appointment_reminder_handler(
 
     monkeypatch.setattr(scheduler_mod, "_dev_schedule_handlers", handlers)
     monkeypatch.setattr(scheduler_mod, "_dev_registry", None)
-    monkeypatch.setattr(notify_mod, "_DEV_INBOX_DIR", tmp_path)
-    monkeypatch.setattr(notify_mod, "_DEV_INBOX_PATH", tmp_path / "inbox.json")
     runtime = sys.modules["socialagent_runtime"]
     monkeypatch.setattr(runtime, "_dev_turns", {})
     monkeypatch.setattr(asyncio, "sleep", AsyncMock())  # the handler waits 10 s
@@ -824,7 +811,6 @@ async def test_send_text_log_to_memory_true_populates_memory_text(
 ) -> None:
     """send_text with log_to_memory=True stores the text as memory_text in the dev inbox."""
     monkeypatch.setenv("NOTIFICATION_LAMBDA_ARN", "__socialagent_dev__")
-    notify_mod._DEV_INBOX_PATH.unlink(missing_ok=True)
     await notify_mod.send_text("+521", "Hello", log_to_memory=True)
     msgs = notify_mod._dev_inbox_read_all()
     assert msgs[0]["log_to_memory"] is True
@@ -836,7 +822,6 @@ async def test_send_text_log_to_memory_false_default(
 ) -> None:
     """send_text defaults log_to_memory to False."""
     monkeypatch.setenv("NOTIFICATION_LAMBDA_ARN", "__socialagent_dev__")
-    notify_mod._DEV_INBOX_PATH.unlink(missing_ok=True)
     await notify_mod.send_text("+521", "Hello")
     msgs = notify_mod._dev_inbox_read_all()
     assert msgs[0]["log_to_memory"] is False
@@ -848,7 +833,6 @@ async def test_send_template_log_to_memory_flag_preserved(
 ) -> None:
     """send_template preserves log_to_memory flag in dev inbox."""
     monkeypatch.setenv("NOTIFICATION_LAMBDA_ARN", "__socialagent_dev__")
-    notify_mod._DEV_INBOX_PATH.unlink(missing_ok=True)
     await notify_mod.send_template("+521", "welcome", ["Ana"], log_to_memory=True)
     msgs = notify_mod._dev_inbox_read_all()
     assert msgs[0]["log_to_memory"] is True
@@ -872,7 +856,6 @@ async def test_send_message_log_to_memory_with_memory_text_ok(
 ) -> None:
     """send_message with log_to_memory=True and memory_text set does not raise."""
     monkeypatch.setenv("NOTIFICATION_LAMBDA_ARN", "__socialagent_dev__")
-    notify_mod._DEV_INBOX_PATH.unlink(missing_ok=True)
     await notify_mod.send_message(
         "+521",
         {"type": "interactive", "payload": {}},
@@ -892,7 +875,6 @@ async def test_dev_inbox_drain_for_filters_by_phone(
 ) -> None:
     """dev_inbox_drain_for returns only messages for the given phone and removes them."""
     monkeypatch.setenv("NOTIFICATION_LAMBDA_ARN", "__socialagent_dev__")
-    notify_mod._DEV_INBOX_PATH.unlink(missing_ok=True)
     await notify_mod.send_text("+521", "for A")
     await notify_mod.send_text("+522", "for B")
     await notify_mod.send_text("+521", "also for A")
@@ -914,7 +896,6 @@ async def test_dev_inbox_drain_for_compares_phones_normalised(
     dev scheduler delivers through the inbox, so a reminder scheduled for
     ``+52 1 55 ...`` must show in a REPL simulating ``+5255...``."""
     monkeypatch.setenv("NOTIFICATION_LAMBDA_ARN", "__socialagent_dev__")
-    notify_mod._DEV_INBOX_PATH.unlink(missing_ok=True)
     await notify_mod.send_text("+52 1 55 5555 0100", "reminder", immediate=True)
     await notify_mod.send_text("+525555550199", "someone else", immediate=True)
 
@@ -932,7 +913,6 @@ async def test_state_file_persists_across_reads(
 ) -> None:
     """State written by put() is readable by subsequent get() via the shared file."""
     monkeypatch.setenv("STATE_TABLE_NAME", "__socialagent_dev__")
-    _clear_dev_store()
     await state_mod.put("+521", "cart", {"items": [1, 2, 3]})
     # Confirm the file exists and contains the value
     assert state_mod._DEV_STATE_PATH.exists()
@@ -944,7 +924,6 @@ async def test_state_file_persists_across_reads(
 async def test_state_file_isolates_phones(monkeypatch: pytest.MonkeyPatch) -> None:
     """State keys are scoped per-phone in the file-backed store."""
     monkeypatch.setenv("STATE_TABLE_NAME", "__socialagent_dev__")
-    _clear_dev_store()
     await state_mod.put("+521", "key", "value-A")
     await state_mod.put("+522", "key", "value-B")
     assert await state_mod.get("+521", "key") == "value-A"
@@ -955,7 +934,6 @@ async def test_state_file_isolates_phones(monkeypatch: pytest.MonkeyPatch) -> No
 async def test_state_delete_removes_from_file(monkeypatch: pytest.MonkeyPatch) -> None:
     """delete() removes the key from the file-backed store."""
     monkeypatch.setenv("STATE_TABLE_NAME", "__socialagent_dev__")
-    _clear_dev_store()
     await state_mod.put("+521", "k", "v")
     await state_mod.delete("+521", "k")
     assert await state_mod.get("+521", "k") is None
