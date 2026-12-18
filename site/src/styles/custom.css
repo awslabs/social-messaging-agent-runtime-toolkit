@@ -1,0 +1,13 @@
+/* Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved. */
+/* SPDX-License-Identifier: Apache-2.0 */
+
+/* The docs carry wide code blocks, tables and ASCII diagrams; Starlight's default
+   column (45rem) cuts most of them. */
+:root {
+  --sl-content-width: 56rem;
+}
+
+/* A large Mermaid diagram keeps its size (useMaxWidth off) and scrolls sideways. */
+.sl-markdown-content .mermaid {
+  overflow-x: auto;
+}

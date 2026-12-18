@@ -11,24 +11,24 @@ The guiding principle behind every boundary described here: **SMART must never t
 SMART has two distinct runtime layers that **never import from each other**. They run in different places, are packaged differently, and own different responsibilities.
 
 ```
-┌───────────────────────────────────────────────────────────┐
-│  Lambda Control Layer  (src/socialagent/)                         │
-│  Runs in AWS Lambda (webhook, notification, scheduler,     │
-│  event). SocialAgentApp, handler factories, EUMSocialProvider,    │
-│  memory writer, state, template registry.                  │
-│  Built into a shared Lambda layer by CodeBuild running     │
-│  `pip install .` on the repo tree; handlers ship as zips.  │
-└───────────────────┬───────────────────────────────────────┘
+┌─────────────────────────────────────────────────────────────────────────────┐
+│  Lambda Control Layer  (src/socialagent/)                                   │
+│  Runs in AWS Lambda (webhook, notification, scheduler,                      │
+│  event). SocialAgentApp, handler factories, EUMSocialProvider,              │
+│  memory writer, state, template registry.                                   │
+│  Built into a shared Lambda layer by CodeBuild running                      │
+│  `pip install .` on the repo tree; handlers ship as zips.                   │
+└───────────────────┬─────────────────────────────────────────────────────────┘
                     │ only calling path: notification Lambda
                     ▼
-┌───────────────────────────────────────────────────────────┐
-│  Agent Runtime Package  (packages/socialagent-runtime/)             │
-│  Vendored as socialagent_runtime/ into each project by `socialagent init`. │
-│  Runs inside the AgentCore Runtime container alongside the │
-│  developer's agent code.                                   │
-│  Provides: notify, state, scheduler, messages, phone,      │
-│  config, socialagent_notify_context.                              │
-└───────────────────────────────────────────────────────────┘
+┌─────────────────────────────────────────────────────────────────────────────┐
+│  Agent Runtime Package  (packages/socialagent-runtime/)                     │
+│  Vendored as socialagent_runtime/ into each project by `socialagent init`.  │
+│  Runs inside the AgentCore Runtime container alongside the                  │
+│  developer's agent code.                                                    │
+│  Provides: notify, state, scheduler, messages, phone,                       │
+│  config, socialagent_notify_context.                                        │
+└─────────────────────────────────────────────────────────────────────────────┘
 ```
 
 ### Lambda Control Layer (`src/socialagent/`)
@@ -109,29 +109,29 @@ A default deployment creates three of them — webhook, notification, event — 
 
 ```
 ┌─────────────────────────────────────────────────────────────────────────────┐
-│  webhook Lambda  ← SNS (EUM Social inbound messages)                          │
-│    1. parse → invoke AgentCore Runtime                                        │
-│    2. receive SocialAgentResponse(result, outbound_messages)                         │
-│    3. drain outbound_messages → provider.send_*() directly                    │
-│    4. send agent text response → provider.send_text()                         │
+│  webhook Lambda  ← SNS (EUM Social inbound messages)                        │
+│    1. parse → invoke AgentCore Runtime                                      │
+│    2. receive SocialAgentResponse(result, outbound_messages)                │
+│    3. drain outbound_messages → provider.send_*() directly                  │
+│    4. send agent text response → provider.send_text()                       │
 └─────────────────────────────────────────────────────────────────────────────┘
 
 ┌─────────────────────────────────────────────────────────────────────────────┐
-│  notification Lambda  ← direct invocation (from agent or scheduler Lambda)    │
-│    send_template / send_text / send_message → provider.*() directly           │
-│    upload_media → provider.upload_media_from_s3() (returns media_id)           │
+│  notification Lambda  ← direct invocation (from agent or scheduler Lambda)  │
+│    send_template / send_text / send_message → provider.*() directly         │
+│    upload_media → provider.upload_media_from_s3() (returns media_id)        │
 └─────────────────────────────────────────────────────────────────────────────┘
 
 ┌─────────────────────────────────────────────────────────────────────────────┐
-│  scheduler Lambda  ← EventBridge Scheduler   (optional, off by default)       │
-│    @app.on_schedule handlers receive EventContext                             │
-│    ctx.send_template/send_text/send_message → provider.*() directly           │
+│  scheduler Lambda  ← EventBridge Scheduler   (optional, off by default)     │
+│    @app.on_schedule handlers receive EventContext                           │
+│    ctx.send_template/send_text/send_message → provider.*() directly         │
 └─────────────────────────────────────────────────────────────────────────────┘
 
 ┌─────────────────────────────────────────────────────────────────────────────┐
-│  event Lambda  ← API Gateway (external systems: CRM, e-commerce, etc.)        │
-│    @app.on_event handlers receive EventContext                                │
-│    ctx.send_template/send_text/send_message → provider.*() directly           │
+│  event Lambda  ← API Gateway (external systems: CRM, e-commerce, etc.)      │
+│    @app.on_event handlers receive EventContext                              │
+│    ctx.send_template/send_text/send_message → provider.*() directly         │
 └─────────────────────────────────────────────────────────────────────────────┘
 
                          ↓ all paths converge here ↓

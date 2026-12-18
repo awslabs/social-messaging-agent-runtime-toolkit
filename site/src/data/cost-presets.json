@@ -1,0 +1,88 @@
+{
+  "pricesCheckedOn": "2026-12-17",
+  "measuredModel": "Claude Haiku 5.5",
+  "models": [
+    {
+      "label": "Claude Haiku 5.5, us. profile",
+      "input": 0.11,
+      "output": 0.55,
+      "priceList": {
+        "model": "Claude Haiku 5.5",
+        "input": "USE1-MP:USE1_input_tokens_standard-Units",
+        "output": "USE1-MP:USE1_output_tokens_standard-Units"
+      }
+    },
+    {
+      "label": "Claude Haiku 4.5, us. profile",
+      "input": 1.1,
+      "output": 5.5,
+      "priceList": {
+        "model": "Claude Haiku 4.5",
+        "input": "USE1-MP:USE1_InputTokenCount-Units",
+        "output": "USE1-MP:USE1_OutputTokenCount-Units"
+      }
+    },
+    {
+      "label": "Claude Sonnet 4.6, us. profile",
+      "input": 3.3,
+      "output": 16.5,
+      "priceList": {
+        "model": "Claude Sonnet 4.6",
+        "input": "USE1-MP:USE1_InputTokenCount-Units",
+        "output": "USE1-MP:USE1_OutputTokenCount-Units"
+      }
+    }
+  ],
+  "whatsapp": {
+    "awsInbound": 0.001,
+    "awsOutbound": 0.005,
+    "priceList": {
+      "awsOutbound": "USE1-WhatsApp-US-MessageFee-Standard"
+    }
+  },
+  "guardrails": {
+    "price": 0.25,
+    "priceList": [
+      "USE1-Guardrail-ContentPolicyUnitsConsumed",
+      "USE1-Guardrail-SensitiveInformationPolicyPaidUnitsConsumed"
+    ]
+  },
+  "other": {
+    "runtime": 0.003,
+    "cloudwatch": 0.0006,
+    "misc": 0.001
+  },
+  "flows": {
+    "reminders": {
+      "label": "reminders",
+      "note": "10 user messages: set up four reminders, list and change them, and draft a message.",
+      "calls": 25,
+      "inputPerCall": 6277,
+      "outputPerCall": 371,
+      "inbound": 10,
+      "outbound": 10,
+      "guardrailUnits": 2.5
+    },
+    "questions": {
+      "label": "questions",
+      "note": "8 user messages: travel questions, a packing list, one reminder and a tip calculation.",
+      "calls": 12,
+      "inputPerCall": 6064,
+      "outputPerCall": 343,
+      "inbound": 8,
+      "outbound": 8,
+      "guardrailUnits": 2.5
+    },
+    "planning": {
+      "label": "planning",
+      "note": "12 user messages: plan a week, pick a gift from buttons, set and cancel reminders.",
+      "calls": 18,
+      "inputPerCall": 5840,
+      "outputPerCall": 324,
+      "inbound": 12,
+      "outbound": 13,
+      "guardrailUnits": 2.1
+    }
+  },
+  "method": "Three scripted conversations in Spanish with the personal-assistant blueprint, run on 2026-12-17 through its own entrypoint in local dev mode (socialagent dev's setup: local memory and stubbed AWS calls, real model calls), one new agent per user message as on a deployed stack, without a guardrail or prompt caching. Token counts and model calls are the agent's own metrics; text units for the guardrail are estimated from the conversation's text. In dev mode the schedule list is always empty, so the agent sometimes offered to set reminders again. Runtime, logs and the other services are estimates, together under $0.005 per conversation."
+}

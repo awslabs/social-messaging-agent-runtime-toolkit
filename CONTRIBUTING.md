@@ -81,7 +81,7 @@ Looking at the [existing issues](https://github.com/awslabs/social-messaging-age
 
 ## Running the checks locally
 
-You need Python 3.11 or later and [`uv`](https://docs.astral.sh/uv/getting-started/installation/); run `make install` (`uv sync`) once. The Terraform checks need [Terraform](https://developer.hashicorp.com/terraform/install) 1.11 or later, for the mocked `terraform test` run in `make tf-validate` (a deploy needs 1.7; CI runs 1.11.4, and 1.7.5 for `make tf-validate-roots`), and the admin console frontend checks (the `ui` job) need Node.js 20.19+ or 22.12+, which Vite 7 requires (CI uses Node.js 22). None of the checks below needs an AWS account or credentials: the test suites mock AWS (the one live-model test is skipped unless you set `SOCIALAGENT_E2E_BEDROCK=1`), and `make tf-validate` initializes Terraform with `-backend=false`.
+You need Python 3.11 or later and [`uv`](https://docs.astral.sh/uv/getting-started/installation/); run `make install` (`uv sync`) once. The Terraform checks need [Terraform](https://developer.hashicorp.com/terraform/install) 1.11 or later, for the mocked `terraform test` run in `make tf-validate` (a deploy needs 1.7; CI runs 1.11.4, and 1.7.5 for `make tf-validate-roots`), and the admin console frontend checks (the `ui` job) need Node.js 20.19+ or 22.12+, which Vite 7 requires (CI uses Node.js 22); the documentation site (`site/`) needs Node.js 22.23.4 or later, which Astro 7 requires. None of the checks below needs an AWS account or credentials: the test suites mock AWS (the one live-model test is skipped unless you set `SOCIALAGENT_E2E_BEDROCK=1`), and `make tf-validate` initializes Terraform with `-backend=false`.
 
 `make check` runs lint, the format check, and the test suite in one go, and is the minimum before you open a pull request. Every CI job in [.github/workflows/ci.yml](.github/workflows/ci.yml) has a local equivalent:
 
@@ -93,6 +93,7 @@ You need Python 3.11 or later and [`uv`](https://docs.astral.sh/uv/getting-start
 | `packaging (pip install)` | `make test-packaging` | `pyproject.toml`, `src/socialagent/cli/_assets.py`, or anything under `blueprints/`, `recipes/` or `packages/socialagent-runtime/` |
 | `backend-test` | `make backend-test` | `socialagent-admin-console/backend/` |
 | `ui (test + build)` | `npm ci` in `socialagent-admin-console/`, then `make ui-test`, `make ui-build` and `make ui-smoke` | the admin console frontend, including that the dev server starts |
+| `Docs / build site` (workflow `docs.yml`) | `npm ci`, `npm test` and `npm run build` in `site/` (Node.js 22.23.4 or later; the build fails on a broken internal link or a link to a repository file that does not exist) | every pull request, and every push to `main` |
 | `terraform` | `terraform fmt -check -recursive` from the repository root, then `make tf-validate` | any `.tf` file |
 | `terraform-minimum` | `make tf-validate-roots` with Terraform 1.7.x: init and validate of the three roots, without the mocked plans | any `.tf` file |
 
