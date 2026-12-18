@@ -74,8 +74,17 @@ variable "shared_runtime_bucket_arn" {
   default = ""
 }
 
+# The backend source the Lambda zip is built from. Null means the backend/
+# beside the root, as in a checkout; the CLI sets it when it runs a copy of this
+# Terraform whose backend sits elsewhere.
+variable "backend_dir" {
+  type    = string
+  default = null
+}
+
 locals {
   prefix                        = "${var.environment}-${var.project_name}"
+  backend_dir                   = coalesce(var.backend_dir, "${path.root}/../backend")
   use_shared_registry           = var.shared_runtime_bucket != ""
   effective_registry_bucket     = local.use_shared_registry ? var.shared_runtime_bucket : aws_s3_bucket.registry[0].id
   effective_registry_bucket_arn = local.use_shared_registry ? var.shared_runtime_bucket_arn : aws_s3_bucket.registry[0].arn
@@ -270,10 +279,10 @@ data "archive_file" "backend" {
 
 resource "null_resource" "backend_deps" {
   triggers = {
-    handler_hash      = filemd5("${path.root}/../backend/handler.py")
-    requirements_hash = filemd5("${path.root}/../backend/requirements.txt")
-    shared_hash       = sha256(join("", [for f in fileset("${path.root}/../backend/shared", "**/*.py") : filemd5("${path.root}/../backend/shared/${f}")]))
-    routes_hash       = sha256(join("", [for f in fileset("${path.root}/../backend/routes", "**/*.py") : filemd5("${path.root}/../backend/routes/${f}")]))
+    handler_hash      = filemd5("${local.backend_dir}/handler.py")
+    requirements_hash = filemd5("${local.backend_dir}/requirements.txt")
+    shared_hash       = sha256(join("", [for f in fileset("${local.backend_dir}/shared", "**/*.py") : filemd5("${local.backend_dir}/shared/${f}")]))
+    routes_hash       = sha256(join("", [for f in fileset("${local.backend_dir}/routes", "**/*.py") : filemd5("${local.backend_dir}/routes/${f}")]))
   }
 
   # pip resolves for the Lambda (python3.12 on x86_64, as the function and the
@@ -281,15 +290,17 @@ resource "null_resource" "backend_deps" {
   # and the host's own Python version does not decide which boto3 installs.
   # An older pip checks Requires-Python against the host anyway, so the host
   # needs python3 3.10 or later, or pip 24.2 or later.
+  # The backend paths are quoted: the CLI passes an absolute backend_dir, and a
+  # project directory may have a space in its path.
   provisioner "local-exec" {
     command = <<-EOT
       set -e
       rm -rf ${path.module}/.build/package
       mkdir -p ${path.module}/.build/package
-      python3 -m pip install -r ${path.root}/../backend/requirements.txt -t ${path.module}/.build/package --quiet --no-compile --python-version 3.12 --platform manylinux2014_x86_64 --implementation cp --only-binary=:all:
-      cp ${path.root}/../backend/handler.py ${path.module}/.build/package/
-      cp -r ${path.root}/../backend/shared ${path.module}/.build/package/shared
-      cp -r ${path.root}/../backend/routes ${path.module}/.build/package/routes
+      python3 -m pip install -r "${local.backend_dir}/requirements.txt" -t ${path.module}/.build/package --quiet --no-compile --python-version 3.12 --platform manylinux2014_x86_64 --implementation cp --only-binary=:all:
+      cp "${local.backend_dir}/handler.py" ${path.module}/.build/package/
+      cp -r "${local.backend_dir}/shared" ${path.module}/.build/package/shared
+      cp -r "${local.backend_dir}/routes" ${path.module}/.build/package/routes
     EOT
   }
 }

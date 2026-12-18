@@ -66,33 +66,73 @@ packages = ["src/socialagent"]
 # missing aborts the build, while the Lambda layer and template-sync archives
 # (packaging.tf, modules/templates) run `pip install .` on a tree without
 # infra-terraform/; an only-include that is absent adds nothing.
-only-include = ["src/socialagent", "infra-terraform"]
-sources = { "infra-terraform" = "socialagent/cli/_assets/infra-terraform" }
+#
+# The admin console ships the same way, for `socialagent console`
+# (socialagent/cli/console_cmd.py): its Terraform, the backend the API Lambda is
+# built from, and the UI source with its lock file, which the deployer builds
+# with npm. They keep the checkout's layout under _assets/console/, so the
+# console Terraform's ../backend and ../dist hold in the copy too. A source
+# rewrite maps a directory, never a single file, which is why the UI is not
+# moved into a ui/ directory of its own.
+only-include = [
+    "src/socialagent",
+    "infra-terraform",
+    "socialagent-admin-console/infra-terraform",
+    "socialagent-admin-console/backend",
+    "socialagent-admin-console/src",
+    "socialagent-admin-console/public",
+    "socialagent-admin-console/index.html",
+    "socialagent-admin-console/package.json",
+    "socialagent-admin-console/package-lock.json",
+    "socialagent-admin-console/tsconfig.json",
+    "socialagent-admin-console/vite.config.ts",
+]
+sources = { "infra-terraform" = "socialagent/cli/_assets/infra-terraform", "socialagent-admin-console" = "socialagent/cli/_assets/console" }
 # What Terraform writes into its own directories (state, lock file, build
 # archives), deployment inputs that name an account (tfvars, backend configs,
 # envs/), stray credentials and logs, and the mocked plan tests, which run only
 # from a checkout. The root .gitignore already drops most of these; listed here
 # so the wheel does not depend on it. Keep in step with _infra.EXCLUDED_DIRS,
 # EXCLUDED_TOP_DIRS and EXCLUDED_FILES (tests/test_cli_infra.py checks).
+# `/**/infra-terraform/` covers the stack's root and the console's. The
+# console's backend leaves out its tests and their requirements, which
+# console_cmd.CONSOLE_EXCLUDED lists for the copy (tests/test_cli_console.py
+# checks).
 exclude = [
-    "/infra-terraform/**/.terraform/",
-    "/infra-terraform/**/.build/",
-    "/infra-terraform/**/terraform.tfstate.d/",
-    "/infra-terraform/envs/",
-    "/infra-terraform/tftest/",
-    "/infra-terraform/**/*.tfstate",
-    "/infra-terraform/**/*.tfstate.*",
-    "/infra-terraform/**/*.tfvars",
-    "/infra-terraform/**/*.tfvars.json",
-    "/infra-terraform/**/.terraform.lock.hcl",
-    "/infra-terraform/**/backend-*.hcl",
-    "/infra-terraform/**/*.zip",
-    "/infra-terraform/**/.env",
-    "/infra-terraform/**/.env.*",
-    "/infra-terraform/**/*.pem",
-    "/infra-terraform/**/*.key",
-    "/infra-terraform/**/*.log",
-    "/infra-terraform/**/*.swp",
+    "/**/infra-terraform/**/.terraform/",
+    "/**/infra-terraform/**/.build/",
+    "/**/infra-terraform/**/terraform.tfstate.d/",
+    # `**`, not a trailing slash: the .gitignore's `!*.example` would otherwise
+    # bring the console's envs/*.example back, as a file match outranks a
+    # directory match.
+    "/**/infra-terraform/envs/**",
+    "/**/infra-terraform/tftest/",
+    "/**/infra-terraform/**/*.tfstate",
+    "/**/infra-terraform/**/*.tfstate.*",
+    "/**/infra-terraform/**/*.tfvars",
+    "/**/infra-terraform/**/*.tfvars.json",
+    "/**/infra-terraform/**/.terraform.lock.hcl",
+    "/**/infra-terraform/**/backend-*.hcl",
+    "/**/infra-terraform/**/*.zip",
+    "/**/infra-terraform/**/.env",
+    "/**/infra-terraform/**/.env.*",
+    "/**/infra-terraform/**/*.pem",
+    "/**/infra-terraform/**/*.key",
+    "/**/infra-terraform/**/*.log",
+    "/**/infra-terraform/**/*.swp",
+    "/socialagent-admin-console/backend/tests/",
+    "/socialagent-admin-console/backend/requirements-dev.txt",
+    "/socialagent-admin-console/backend/pytest.ini",
+    "/socialagent-admin-console/**/__pycache__/",
+    "/socialagent-admin-console/**/.pytest_cache/",
+    "/socialagent-admin-console/**/node_modules/",
+    "/socialagent-admin-console/**/.env",
+    "/socialagent-admin-console/**/.env.*",
+    "/socialagent-admin-console/**/*.pem",
+    "/socialagent-admin-console/**/*.key",
+    "/socialagent-admin-console/**/*.log",
+    "/socialagent-admin-console/**/*.swp",
+    "/socialagent-admin-console/**/*.zip",
 ]
 # Editable installs (`uv sync`) put src/ on the path, as `packages` did. Without
 # this, hatch's detection maps every .py it includes, and the source rewrite of

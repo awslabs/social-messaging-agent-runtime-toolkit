@@ -3,7 +3,7 @@
 
 # Copy to backend-dev.hcl and fill in your values (backend-dev.hcl is gitignored).
 bucket       = "socialagent-terraform-state-<account-id>-dev"
-key          = "socialagent-admin-console/terraform.tfstate"
+key          = "socialagent-admin-console/<project_name>-dev/terraform.tfstate"
 region       = "us-east-1"
 encrypt      = true
 use_lockfile = true

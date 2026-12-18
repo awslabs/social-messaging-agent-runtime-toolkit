@@ -29,6 +29,12 @@ variable "build_dir" {
   default     = "../dist"
 }
 
+variable "backend_dir" {
+  description = "Path to the admin API's backend/ source. Null means the backend/ beside this root, as in a checkout."
+  type        = string
+  default     = null
+}
+
 variable "admin_emails" {
   description = "Email addresses for admin users (created in Cognito)."
   type        = list(string)

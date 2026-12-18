@@ -57,11 +57,18 @@ Runner = Callable[..., Result]
 
 # Where to get each program a command needs, for the message that says it is
 # missing. The AWS CLI is on the list because Terraform's provisioners call it
-# (CodeBuild starts and waits in packaging.tf and the module builds).
+# (CodeBuild starts and waits in packaging.tf and the module builds), python3
+# because the admin console's call it, and Node.js because `socialagent console
+# deploy` builds the console's UI.
 _INSTALL = {
     "terraform": "Terraform >= 1.7 (https://developer.hashicorp.com/terraform/install)",
     "aws": "the AWS CLI, which Terraform's provisioners call "
     "(https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html)",
+    "node": "Node.js 22.12 or later, which builds the admin console's UI "
+    "(https://nodejs.org/)",
+    "npm": "npm, which comes with Node.js (https://nodejs.org/)",
+    "python3": "Python 3 with pip, which Terraform's provisioners call to build "
+    "the admin console's backend",
 }
 
 
