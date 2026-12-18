@@ -262,9 +262,13 @@ def _extract_meta_phone_id(body: object) -> str:
             lambda e: e["changes"][0]["value"]["metadata"]["phone_number_id"],
         ):
             try:
-                return str(value_path(entry))
+                phone_id = value_path(entry)
             except (KeyError, IndexError, TypeError):
                 continue
+            if phone_id is not None and not isinstance(phone_id, (bool, dict, list)):
+                normalized = str(phone_id).strip()
+                if normalized:
+                    return normalized
     except (json.JSONDecodeError, AttributeError, TypeError):
         pass
     return ""
@@ -653,6 +657,7 @@ def make_webhook_handler(
         after_invoke: Optional async hook ``(message, response) -> str | OutboundMessage``.
         on_media: Optional async hook ``(message) -> str`` for custom media-to-text conversion.
         on_status: Optional async hook ``(status: StatusUpdate) -> None`` for delivery/read receipts.
+        state: Optional shared state store used to record each user's 24-hour inbound window.
     """
     buffer = MessageBuffer(config)
 

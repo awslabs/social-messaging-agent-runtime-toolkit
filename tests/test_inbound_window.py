@@ -135,8 +135,17 @@ async def test_none_state_and_blank_phone_return_false():
     await record_inbound_window(None, "+525555550100", time.time())
     assert await is_in_window(None, "+525555550100") is False
     state = SocialAgentState(_config())
+    await record_inbound_window(state, "+525555550100", "not-a-timestamp")  # type: ignore[arg-type]
     assert await is_in_window(state, "") is False
     assert await is_in_window(state, "not-a-phone") is False
+    assert await is_in_window(state, None) is False  # type: ignore[arg-type]
+
+
+@pytest.mark.asyncio
+async def test_invalid_now_returns_false():
+    fake_state = AsyncMock()
+    fake_state.get = AsyncMock(return_value={"timestamp": 1_800_000_000.0})
+    assert await is_in_window(fake_state, "+525555550100", now=float("nan")) is False
 
 
 @pytest.mark.asyncio
@@ -274,14 +283,19 @@ def test_app_webhook_records_window_and_event_handler_reads_it():
             app.provider.send_typing = AsyncMock()
             app.provider.send_text = AsyncMock()
 
-            observed: list[bool] = []
+            observed: list[tuple[str, bool]] = []
 
             @app.on_event("check")
             async def on_check(data: dict, ctx: EventContext) -> None:
-                observed.append(await ctx.in_window(data["phone"]))
+                observed.append(("event", await ctx.in_window(data["phone"])))
+
+            @app.on_schedule("check_sched")
+            async def on_check_sched(data: dict, ctx: EventContext) -> None:
+                observed.append(("schedule", await ctx.in_window(data["phone"])))
 
             webhook = app.webhook_handler()
             event_handler = app.event_handler()
+            scheduler_handler = app.scheduler_handler()
 
             with (
                 patch(
@@ -299,8 +313,57 @@ def test_app_webhook_records_window_and_event_handler_reads_it():
         ev_res = event_handler(
             {"event_type": "check", "data": {"phone": "+5215555550100"}}
         )
+        sched_res = scheduler_handler(
+            {"operation": "check_sched", "data": {"phone": "+5215555550100"}}
+        )
         assert ev_res["statusCode"] == 200
-        assert observed == [True]
+        assert sched_res["statusCode"] == 200
+        assert observed == [("event", True), ("schedule", True)]
+
+
+def test_webhook_null_phone_id_does_not_store_literal_none():
+    from socialagent.handlers.webhook import _extract_meta_phone_id
+
+    for raw_id, expected in (
+        (None, ""),
+        ("   ", ""),
+        (True, ""),
+        ("  META_9  ", "META_9"),
+    ):
+        body = {
+            "whatsAppWebhookEntry": json.dumps(
+                {
+                    "entry": [
+                        {
+                            "changes": [
+                                {"value": {"metadata": {"phone_number_id": raw_id}}}
+                            ]
+                        }
+                    ]
+                }
+            )
+        }
+        assert _extract_meta_phone_id(body) == expected
+
+    cfg = _config()
+    state = AsyncMock()
+    provider = MagicMock()
+    provider.send_typing = AsyncMock()
+    provider.send_text = AsyncMock()
+    provider.parse_webhook = AsyncMock(
+        return_value=InboundMessage(
+            id="wamid.nullid",
+            sender="+525555550100",
+            timestamp=datetime.now(tz=UTC),
+            type=MessageType.TEXT,
+            text="hi",
+        )
+    )
+    handler = make_webhook_handler(cfg, provider, state=state)
+    with patch("socialagent.handlers.webhook._invoke_runtime", return_value=("ok", [])):
+        res = handler(_sns_text_event(phone_id=None))  # type: ignore[arg-type]
+    assert res == {"statusCode": 200, "body": "ok"}
+    assert state.put.call_args.args[2]["phone_number_id"] == ""
 
 
 def test_webhook_skips_reactions_and_uses_meta_timestamp():

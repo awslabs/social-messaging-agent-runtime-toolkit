@@ -42,6 +42,14 @@ def inbound_window_key(phone: str) -> str:
     return f"{_KEY_PREFIX}{digest}"
 
 
+def _finite_float(value: object) -> float | None:
+    """Return ``float(value)`` for finite real numbers, rejecting booleans."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    number = float(value)
+    return number if math.isfinite(number) else None
+
+
 async def record_inbound_window(
     state: Any,
     phone: str,
@@ -54,18 +62,15 @@ async def record_inbound_window(
     Never raises: a transient state failure logs a warning with a masked phone
     number so the webhook continues handling the user turn.
     """
-    if state is None or not phone:
+    if state is None or not isinstance(phone, str) or not phone:
         return
     normalized = normalize_phone(phone)
-    if (
-        len(normalized) <= 1
-        or isinstance(timestamp, bool)
-        or not math.isfinite(timestamp)
-    ):
+    ts = _finite_float(timestamp)
+    if len(normalized) <= 1 or ts is None:
         return
     payload = {
-        "timestamp": float(timestamp),
-        "phone_number_id": phone_number_id.strip(),
+        "timestamp": ts,
+        "phone_number_id": (phone_number_id or "").strip(),
     }
     try:
         await state.put(
@@ -95,7 +100,7 @@ async def is_in_window(
     exists, the record belongs to another configured ``phone_number_id``, or the
     elapsed time is at least ``WINDOW_SECONDS - WINDOW_SAFETY_MARGIN_SECONDS``.
     """
-    if state is None or not phone:
+    if state is None or not isinstance(phone, str) or not phone:
         return False
     normalized = normalize_phone(phone)
     if len(normalized) <= 1:
@@ -112,18 +117,16 @@ async def is_in_window(
     if not isinstance(record, dict):
         return False
 
-    raw_ts = record.get("timestamp")
-    if isinstance(raw_ts, bool) or not isinstance(raw_ts, (int, float)):
-        return False
-    ts = float(raw_ts)
-    if not math.isfinite(ts):
+    ts = _finite_float(record.get("timestamp"))
+    if ts is None:
         return False
 
-    expected_id = phone_number_id.strip()
+    expected_id = (phone_number_id or "").strip()
     stored_id = str(record.get("phone_number_id") or "").strip()
     if expected_id and stored_id != expected_id:
         return False
 
-    current = time.time() if now is None else now
-    age = current - ts
-    return age < (WINDOW_SECONDS - WINDOW_SAFETY_MARGIN_SECONDS)
+    current = time.time() if now is None else _finite_float(now)
+    if current is None:
+        return False
+    return (current - ts) < (WINDOW_SECONDS - WINDOW_SAFETY_MARGIN_SECONDS)
