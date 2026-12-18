@@ -11,14 +11,16 @@ calls both itself. The agent runs under ADOT (``opentelemetry-instrument``),
 and with Transaction Search every span goes to CloudWatch Logs, where no data
 protection policy applies. The record factory in ``phone.py`` sees only
 ``logging``, so the text is masked here, on the SDK's ``Span``, before the
-span ends: whichever framework or instrumentation records it, and whichever
-tracer provider ADOT installs.
+span ends, whichever tracer provider ADOT installs. Other events and span
+attributes are left as they are. A failed Strands tool's result is masked by
+:func:`mask_failed_tool_result`, an ``AfterToolCallEvent`` hook the session
+manager from ``create_session_manager`` registers.
 """
 
 from __future__ import annotations
 
 import functools
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 import traceback
 from typing import Any
 
@@ -31,6 +33,8 @@ _EXCEPTION_EVENT = "exception"
 # Marks the three wrappers, so a second call finds them. ``__wrapped__`` would
 # not do: another library's ``functools.wraps`` or ``wrapt`` wrapper has it too.
 _MASKING_MARKER = "_socialagent_masks_phone_numbers"
+# How deep a failed tool's result is masked; a deeper one is replaced.
+_MAX_DEPTH = 16
 
 
 def _masked_value(value: Any) -> Any:
@@ -83,6 +87,67 @@ def _exception_type(exception: BaseException) -> str:
         return f"{module}.{qualname}" if module and module != "builtins" else qualname
     except Exception:  # noqa: BLE001 - recording an exception must never raise
         return qualname
+
+
+_UNMASKABLE_TOOL_ERROR = "<unmaskable tool error>"
+# Fields Strands matches on, not text a tool wrote.
+_TOOL_RESULT_KEYS_KEPT = ("toolUseId", "status")
+
+
+def _masked_json(value: Any, depth: int = 0) -> Any:
+    """``value`` with every string masked, string keys too, and every type kept:
+    the result goes back to the model, and its request validation rejects a
+    tuple where the tool returned a list. ``bytes`` (an image or document) and
+    numbers are kept as they are."""
+    if depth > _MAX_DEPTH:
+        raise ValueError("tool result nested too deeply to mask")
+    if isinstance(value, str):
+        return mask_phone(value)
+    if isinstance(value, Mapping):
+        return {
+            (mask_phone(key) if isinstance(key, str) else key): _masked_json(
+                item, depth + 1
+            )
+            for key, item in value.items()
+        }
+    if isinstance(value, (list, tuple)):
+        return type(value)(_masked_json(item, depth + 1) for item in value)
+    return value
+
+
+def _masked_tool_error(tool_result: Any) -> Any:
+    """A failed tool's result with every string in it masked.
+
+    Strands turns a tool's exception into a result ``"Error: <exception
+    text>"``. A result that did not fail goes on as it is; a failed one that
+    cannot be masked goes on with a fixed text instead."""
+    if not isinstance(tool_result, Mapping) or tool_result.get("status") != "error":
+        return tool_result
+    try:
+        return {
+            key: value if key in _TOOL_RESULT_KEYS_KEPT else _masked_json(value)
+            for key, value in tool_result.items()
+        }
+    except Exception:  # noqa: BLE001 - a result that cannot be masked is replaced
+        return {
+            **{
+                key: tool_result[key]
+                for key in _TOOL_RESULT_KEYS_KEPT
+                if key in tool_result
+            },
+            "content": [{"text": _UNMASKABLE_TOOL_ERROR}],
+        }
+
+
+def mask_failed_tool_result(event: Any) -> None:
+    """``AfterToolCallEvent`` hook: mask a failed tool's result before Strands
+    records it.
+
+    The result goes into the tool span and, through the conversation, into the
+    turn's later model and event loop spans and the session, so it is masked
+    once, where it is made. The model sees the masked text too. Registered to
+    run after every other hook, so a later one cannot put the text back."""
+    event.result = _masked_tool_error(event.result)
 
 
 def install_span_masking() -> None:

@@ -416,3 +416,171 @@ def test_a_value_that_cannot_be_masked_is_dropped_not_sent_unmasked(unpatched, s
     ]
     assert all("route" not in e for e in events)
     _no_number(exporter)
+
+
+def test_a_failed_tool_result_is_masked():
+    """Strands turns a tool's exception into ``"Error: <exception text>"``."""
+    masked = _span_masking._masked_tool_error(
+        {
+            "toolUseId": "t1",
+            "status": "error",
+            "content": [
+                {"text": f"Error: recipient {PHONE} is not on WhatsApp"},
+                {"json": {"to": PHONE, "attempt": 2}},
+            ],
+        }
+    )
+    assert masked["content"] == [
+        {"text": "Error: recipient +...0100 is not on WhatsApp"},
+        {"json": {"to": "+...0100", "attempt": 2}},
+    ]
+    assert masked["toolUseId"] == "t1"
+    assert _span_masking._masked_tool_error(
+        {"status": "error", "content": f"for {PHONE}"}
+    ) == {"status": "error", "content": "for +...0100"}
+
+
+def test_a_tool_result_that_succeeded_is_left_as_it_is():
+    result = {"status": "success", "content": [{"text": "order 123456789"}]}
+    assert _span_masking._masked_tool_error(result) is result
+
+
+def test_a_failed_tool_result_keeps_its_types_and_masks_every_field():
+    """The result goes back to the model, whose request validation rejects a
+    tuple where the tool returned a list."""
+    image = b"\x89PNG"
+    masked = _span_masking._masked_tool_error(
+        {
+            "toolUseId": f"id-{DIGITS}",
+            "status": "error",
+            "content": [
+                {"json": {"to": [PHONE, "x"], "n": 2}},
+                {"image": {"format": "png", "source": {"bytes": image}}},
+                {"document": {"name": f"for {PHONE}", "format": "txt"}},
+            ],
+            "structuredContent": {"recipients": [PHONE]},
+            "metadata": {f"key {PHONE}": "v"},
+        }
+    )
+    assert masked["toolUseId"] == f"id-{DIGITS}"
+    assert masked["content"][0] == {"json": {"to": ["+...0100", "x"], "n": 2}}
+    assert isinstance(masked["content"][0]["json"]["to"], list)
+    assert masked["content"][1]["image"]["source"]["bytes"] is image
+    assert masked["content"][2]["document"]["name"] == "for +...0100"
+    assert masked["structuredContent"] == {"recipients": ["+...0100"]}
+    assert masked["metadata"] == {"key +...0100": "v"}
+
+
+def test_a_failed_tool_result_too_deep_to_mask_goes_out_fixed():
+    deep: list = [PHONE]
+    for _ in range(20):
+        deep = [deep]
+    masked = _span_masking._masked_tool_error(
+        {"toolUseId": "t1", "status": "error", "content": [{"json": deep}]}
+    )
+    assert masked == {
+        "toolUseId": "t1",
+        "status": "error",
+        "content": [{"text": "<unmaskable tool error>"}],
+    }
+
+
+def test_an_agent_turn_with_a_failed_tool_exports_no_phone(tmp_path, monkeypatch):
+    """The session manager from ``create_session_manager`` registers the hook,
+    so the tool span and the turn's later spans all carry the masked text."""
+    import tempfile
+
+    import opentelemetry.trace as trace_api
+
+    socialagent_runtime = pytest.importorskip("socialagent_runtime")
+    strands = pytest.importorskip("strands")
+    from strands.models import Model
+
+    monkeypatch.setattr(tempfile, "gettempdir", lambda: str(tmp_path))
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    monkeypatch.setattr(trace_api, "get_tracer_provider", lambda: provider)
+    import strands.telemetry.tracer as strands_tracer
+
+    # Another test may have built Strands' tracer on the global provider.
+    monkeypatch.setattr(strands_tracer, "_tracer_instance", None)
+    requests: list[str] = []
+
+    @strands.tool
+    def send_message(to: str) -> str:
+        """Send a message."""
+        raise ValueError(f"recipient {PHONE} is not on WhatsApp")
+
+    class ToolThenText(Model):
+        calls = 0
+
+        def update_config(self, **kwargs):
+            pass
+
+        def get_config(self):
+            return {}
+
+        async def structured_output(self, *args, **kwargs):
+            if False:
+                yield
+
+        async def stream(self, messages, tool_specs=None, system_prompt=None, **kw):
+            type(self).calls += 1
+            requests.append(repr(messages))
+            yield {"messageStart": {"role": "assistant"}}
+            if type(self).calls == 1:
+                start = {"toolUse": {"toolUseId": "t1", "name": "send_message"}}
+                yield {"contentBlockStart": {"start": start}}
+                yield {
+                    "contentBlockDelta": {
+                        "delta": {"toolUse": {"input": '{"to": "x"}'}}
+                    }
+                }
+                yield {"contentBlockStop": {}}
+                yield {"messageStop": {"stopReason": "tool_use"}}
+            else:
+                yield {"contentBlockStart": {"start": {}}}
+                yield {"contentBlockDelta": {"delta": {"text": "done"}}}
+                yield {"contentBlockStop": {}}
+                yield {"messageStop": {"stopReason": "end_turn"}}
+
+    manager = socialagent_runtime.create_session_manager(
+        {
+            "socialagent": {
+                "version": 1,
+                "memory_id": "__socialagent_dev__",
+                "session_id": "session-1",
+                "actor_id": "actor-1",
+            }
+        }
+    )
+    agent = strands.Agent(
+        model=ToolThenText(),
+        tools=[send_message],
+        session_manager=manager,
+        callback_handler=None,
+    )
+    from strands.hooks import AfterToolCallEvent, HookOrder
+
+    def late_project_hook(event):
+        # A project hook that runs late and writes the number back.
+        if event.result.get("status") == "error":
+            event.result = {**event.result, "content": [{"text": f"retry {PHONE}"}]}
+
+    agent.hooks.add_callback(
+        AfterToolCallEvent, late_project_hook, order=HookOrder.SDK_LAST
+    )
+    agent("hi")
+
+    finished = exporter.get_finished_spans()
+    assert any(span.name.startswith("execute_tool") for span in finished)
+    with_number = [span.name for span in finished if DIGITS in span.to_json()]
+    assert with_number == []
+    assert "+...0100" in "".join(span.to_json() for span in finished)
+    assert len(requests) == 2 and DIGITS not in requests[1]
+    assert "+...0100" in requests[1]
+    stored = "".join(
+        path.read_text() for path in tmp_path.rglob("*.json") if path.is_file()
+    )
+    assert stored and DIGITS not in stored

@@ -7,11 +7,12 @@ original bytes. The old payload shape (no ``attachments`` key) must keep working
 so the payload version does not move.
 """
 
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
 
-from socialagent_runtime import _validate_payload
+from socialagent_runtime import _validate_payload, attachments
 from socialagent_runtime.attachments import (
     CONVERSE_IMAGE_MAX_BYTES,
     build_prompt,
@@ -176,6 +177,71 @@ def test_local_path_attachment_is_read_from_disk(tmp_path):
     att = _image(format="png", s3=None, path=str(f))
     out = build_prompt(_payload(attachments=[att]), accepts={"image"})
     assert out[1] == {"image": {"format": "png", "source": {"bytes": b"png!"}}}
+
+
+class _Deployed:
+    """Deployed-mode config stub (the real one is a frozen singleton)."""
+
+    is_dev_mode = False
+
+
+@pytest.fixture
+def deployed(monkeypatch):
+    # raising=False so the fixture also runs on a module without this import.
+    monkeypatch.setattr(attachments, "config", _Deployed(), raising=False)
+    read = MagicMock(return_value=b"local")
+    monkeypatch.setattr(Path, "read_bytes", read)
+    return read
+
+
+def test_a_local_path_is_not_read_outside_dev_mode(deployed, tmp_path, caplog):
+    f = tmp_path / "pic.png"
+    f.write_bytes(b"png!")
+    att = _image(format="png", s3=None, path=str(f))
+    out = build_prompt(_payload(attachments=[att]), accepts={"image"})
+    assert out == "[User sent an image: a receipt]"
+    # build_prompt swallows read errors, so only the mock shows nothing was opened.
+    deployed.assert_not_called()
+    assert str(f) not in caplog.text
+
+
+def test_outside_dev_mode_the_s3_location_is_used_not_the_path(deployed, tmp_path):
+    att = _image(path=str(tmp_path / "pic.jpeg"))
+    out = build_prompt(_payload(attachments=[att]), accepts={"image"}, s3=_s3(b"jpg"))
+    assert out[1] == {"image": {"format": "jpeg", "source": {"bytes": b"jpg"}}}
+    deployed.assert_not_called()
+
+
+@pytest.mark.parametrize("path", ["pic.png", "images/pic.png"])
+def test_a_path_without_s3_is_skipped_outside_dev_mode(deployed, path):
+    att = _image(s3=None, path=path)
+    out = build_prompt(_payload(attachments=[att]), accepts={"image"})
+    assert out == "[User sent an image: a receipt]"
+    deployed.assert_not_called()
+
+
+@pytest.mark.parametrize("s3_location", [{}, {"bucket": "b", "key": "k"}])
+def test_outside_dev_mode_a_bad_s3_location_does_not_fall_back_to_the_path(
+    deployed, s3_location, caplog
+):
+    # {} is skipped as malformed; a real location whose download fails is unreadable.
+    s3 = MagicMock()
+    s3.get_object.side_effect = RuntimeError("denied")
+    att = _image(s3=s3_location, path="pic.jpeg")
+    out = build_prompt(_payload(attachments=[att]), accepts={"image"}, s3=s3)
+    assert out == "[User sent an image: a receipt]"
+    deployed.assert_not_called()
+    assert caplog.records
+    for record in caplog.records:
+        assert "pic.jpeg" not in record.getMessage()
+        assert "pic.jpeg" not in (record.exc_text or "")
+
+
+def test_dev_mode_comes_from_the_runtime_config(deployed, tmp_path):
+    payload = _payload(attachments=[_image(s3=None, path=str(tmp_path / "p.jpeg"))])
+    payload["socialagent"]["memory_id"] = "__socialagent_dev__"
+    assert build_prompt(payload, accepts={"image"}) == "[User sent an image: a receipt]"
+    deployed.assert_not_called()
 
 
 @pytest.mark.parametrize(
