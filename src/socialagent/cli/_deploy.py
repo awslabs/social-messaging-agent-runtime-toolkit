@@ -56,6 +56,7 @@ from socialagent.cli.config_file import (
     populate_outputs,
     save,
 )
+from socialagent.constants import AGENT_TURN_OPERATIONS
 
 DEFAULT_STATE_PREFIX = "socialagent"
 
@@ -405,11 +406,11 @@ def check_model_available(model_id: str, region: str, *, bedrock: Any = None) ->
         raise CliError(f"model {model_id!r} is {status} in {region}; " + hint)
 
 
-# Both decorator forms, positional and ``name=``, on an app object of any name,
+# Both decorator forms, positional and ``operation=``, on an app object of any name,
 # and any name the scheduler accepts. A form this misses is a warning that never
 # fires, which is the silence this preflight exists to break.
 _ON_SCHEDULE_RE = re.compile(
-    r"""@\w+\.on_schedule\(\s*(?:name\s*=\s*)?["']([\w.-]+)["']"""
+    r"""@\w+\.on_schedule\(\s*(?:operation\s*=\s*)?["']([\w.-]+)["']"""
 )
 
 _TRUTHY = ("1", "true", "yes", "on")
@@ -458,6 +459,85 @@ def schedule_handlers_without_lambda(
             # deploy must not fail on it.
             continue
     return sorted(names)
+
+
+def _turn_starting_handlers(path: Path) -> set[str]:
+    """The ``@app.on_schedule("X")`` operations in ``path`` whose handler
+    starts an agent turn: it calls ``invoke_runtime`` or ``call_runtime``, or
+    a function of the module that does."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    functions = {
+        node.name: node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
+    }
+
+    def called(node: ast.AST) -> set[str]:
+        names = set()
+        for call in ast.walk(node):
+            if isinstance(call, ast.Call):
+                func = call.func
+                if isinstance(func, ast.Name):
+                    names.add(func.id)
+                elif isinstance(func, ast.Attribute):
+                    names.add(func.attr)
+        return names
+
+    calls = {name: called(node) for name, node in functions.items()}
+    starts_turn = {"invoke_runtime", "call_runtime"}
+    while more := {
+        name
+        for name, targets in calls.items()
+        if name not in starts_turn and targets & starts_turn
+    }:
+        starts_turn.update(more)
+
+    operations = set()
+    for name in starts_turn & functions.keys():
+        for decorator in functions[name].decorator_list:
+            if not (
+                isinstance(decorator, ast.Call)
+                and isinstance(decorator.func, ast.Attribute)
+                and decorator.func.attr == "on_schedule"
+            ):
+                continue
+            if decorator.args:
+                operation = decorator.args[0]
+            else:
+                operation = next(
+                    (kw.value for kw in decorator.keywords if kw.arg == "operation"),
+                    None,
+                )
+            if isinstance(operation, ast.Constant) and isinstance(operation.value, str):
+                operations.add(operation.value)
+    return operations
+
+
+def turn_handlers_without_notice(
+    config: dict[str, Any], project_dir: Path
+) -> list[str]:
+    """Find scheduled agent turns outside the notification Lambda's notice check."""
+    handlers_dir = (config.get("agent") or {}).get("handlers_dir") or "handlers"
+    names: set[str] = set()
+    for path in _sources_under(project_dir / handlers_dir):
+        try:
+            names.update(_turn_starting_handlers(path))
+        except (OSError, ValueError, SyntaxError, RecursionError):
+            # An incomplete or unreadable module must not block a deploy.
+            continue
+    return sorted(names - AGENT_TURN_OPERATIONS)
+
+
+def warn_if_turn_handlers_without_notice(
+    config: dict[str, Any], project_dir: Path
+) -> None:
+    names = turn_handlers_without_notice(config, project_dir)
+    if names:
+        print(
+            f"Warning: on_schedule handlers ({', '.join(names)}) appear to start "
+            "agent turns without the 15-minute notice check. Register the "
+            "turn-starting handler as invoke_agent."
+        )
 
 
 def warn_if_schedule_handlers_without_lambda(
@@ -851,6 +931,7 @@ def deploy(args: Any, runner: Runner = run, account: str | None = None) -> None:
     _check_no_auto_loaded_tfvars(stack)
     warn_if_stale(stack.project_dir)
     warn_if_schedule_handlers_without_lambda(stack.config, stack.project_dir)
+    warn_if_turn_handlers_without_notice(stack.config, stack.project_dir)
     warn_if_state_calls_without_table(stack.config, stack.project_dir)
     if not getattr(args, "skip_model_check", False):
         model_id = project_model_id(stack.config, stack.project_dir)

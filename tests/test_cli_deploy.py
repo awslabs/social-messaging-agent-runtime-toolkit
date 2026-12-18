@@ -654,6 +654,20 @@ def test_deploy_warns_before_terraform_when_the_project_keeps_state_without_the_
     assert ("apply" in runner.verbs()) is not plan
 
 
+def test_deploy_warns_about_unchecked_agent_turn_and_continues(checkout, capsys):
+    project, _ = checkout
+    (project / "handlers" / "scheduler.py").write_text(
+        '@app.on_schedule(operation="digest")\ndef digest(data, ctx): invoke_runtime(data)\n'
+    )
+    runner = FakeRunner()
+    _deploy.deploy(
+        _args(plan=True, skip_model_check=True), runner=runner, account=ACCOUNT
+    )
+    out = capsys.readouterr().out
+    assert "digest" in out and "invoke_agent" in out and "notice" in out
+    assert "plan" in runner.verbs()
+
+
 @pytest.mark.parametrize("scheduler_lambda", [True, False])
 def test_deploy_plans_past_a_dangling_lock_file_in_the_handlers(
     checkout, scheduler_lambda
