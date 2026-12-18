@@ -214,6 +214,17 @@ resource "aws_api_gateway_integration" "sns" {
 
   request_parameters = { "integration.request.header.Content-Type" = "'application/x-www-form-urlencoded'" }
   request_templates  = { "application/json" = "Action=Publish&TopicArn=$util.urlEncode('${aws_sns_topic.events.arn}')&Message=$util.urlEncode($input.body)" }
+  # Events are JSON and application/json is the only template, so API Gateway
+  # answers 415 to any other Content-Type. A request with no Content-Type is
+  # read as application/json.
+  passthrough_behavior = "NEVER"
+
+  # A new stack is created with NEVER; a stack deployed before keeps the
+  # setting it has. The provider replaces the integration to change it, and
+  # the replacement inherits the deployment's create_before_destroy: its
+  # destroy deletes the integration the create just wrote, and the event API
+  # answers 500 until a second apply.
+  lifecycle { ignore_changes = [passthrough_behavior] }
 }
 
 resource "aws_api_gateway_method_response" "ok" {
