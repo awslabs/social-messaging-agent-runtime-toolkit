@@ -370,6 +370,14 @@ Where Terraform keeps the stack's state. All three fields are optional.
 
 The deployed stack's resources (runtime ARN, memory id, state table, SNS topic, event API URL, the recipient grant key `recipient_grant_key_arn` that `scripts/e2e_test.py` mints with, …). `socialagent deploy` writes them after an apply, `socialagent config sync` copies them from an existing stack, and `socialagent destroy` clears them. Do not edit them by hand.
 
+### Recover a missing configuration file
+
+In the project directory, run `socialagent config import --from-stack --env prod` against an initialized Terraform backend for the stack. The default workspace is `<project-directory>-prod`. Use `--workspace` for a different workspace and `--tf-dir` for a different Terraform root. The AWS credentials Terraform uses must be able to read its state, and the CLI's AWS credentials must have `lambda:GetFunctionConfiguration` for the webhook in the stack's region.
+
+The command rebuilds `socialagent.<env>.yaml` with the project, region, workspace, deployed resource outputs, state table and scheduler settings, and the webhook's WhatsApp identifiers, template prefix and configured error messages. It checks that the webhook and Terraform describe the same environment and runtime before writing. An existing file requires `--force`.
+
+Review the recovered configuration before running `socialagent deploy --plan`. Restore settings that the outputs and webhook do not record, such as the deployment type, custom backend settings, agent environment, WABA and project Terraform overrides, from your project records. The import copies only named configuration fields and does not copy secret values or the entire Lambda environment.
+
 ### Validation
 
 Every command that reads the file validates it first and reports all problems at once, naming the file: missing required fields, unknown fields (with a hint to move them under `terraform:`), an invalid `project`, an `environment` other than `dev`/`test`/`prod`, a `deployment_type` other than `docker`/`zip`, `features.*` values that are not `true`/`false`, secret values under `secrets:`, and a `schema_version` newer than the installed CLI. Files with an older `schema_version` are read as version 3, but `socialagent deploy` will not apply one: a pre-v3 file does not carry a deployed stack's settings (a stack deployed with `make tf-apply` before it ran the CLI keeps them in `infra-terraform/envs/<workspace>.tfvars`), and every variable the file lacks would fall back to its Terraform default. Move those settings into the file, set `schema_version: 3`, and check with `socialagent deploy --plan` that the plan changes only what you expect. While that tfvars still exists, `deploy --yes` is refused too, so the plan is always reviewed.

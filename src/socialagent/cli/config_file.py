@@ -148,9 +148,17 @@ def populate_outputs(
             this: a sync that silently keeps stale outputs lets ``dev --cloud``
             talk to the wrong stack.
     """
+    config["outputs"] = config_outputs(read_terraform_outputs(tf_dir, env, runner))
+    return config
+
+
+def read_terraform_outputs(
+    tf_dir: str, workspace: str, runner: Runner = run
+) -> dict[str, Any]:
+    """Read named Terraform output values for an initialized workspace."""
     try:
         runner(
-            ["terraform", f"-chdir={tf_dir}", "workspace", "select", env],
+            ["terraform", f"-chdir={tf_dir}", "workspace", "select", workspace],
             capture=True,
         )
         result = runner(
@@ -163,10 +171,22 @@ def populate_outputs(
             ) from e
         raise TerraformOutputError(f"{e} (in {tf_dir})") from e
 
-    raw = json.loads(result.stdout)
-    outputs = {k: v["value"] for k, v in raw.items() if "value" in v}
+    try:
+        raw = json.loads(result.stdout)
+    except (ValueError, TypeError) as exc:
+        raise TerraformOutputError("Terraform returned invalid output JSON") from exc
+    if not isinstance(raw, dict):
+        raise TerraformOutputError("Terraform outputs must be a JSON object")
+    return {
+        key: record["value"]
+        for key, record in raw.items()
+        if isinstance(record, dict) and "value" in record
+    }
 
-    config["outputs"] = {
+
+def config_outputs(outputs: dict[str, Any]) -> dict[str, Any]:
+    """Select the deployed resources stored in project YAML."""
+    return {
         "runtime_arn": outputs.get("runtime_arn", ""),
         "runtime_id": outputs.get("runtime_id", ""),
         "memory_id": outputs.get("memory_id", ""),
@@ -181,7 +201,6 @@ def populate_outputs(
         "ecr_repository_url": outputs.get("ecr_repository_url", ""),
         "recipient_grant_key_arn": outputs.get("recipient_grant_key_arn", ""),
     }
-    return config
 
 
 def to_dev_env(config: dict[str, Any]) -> dict[str, str]:
