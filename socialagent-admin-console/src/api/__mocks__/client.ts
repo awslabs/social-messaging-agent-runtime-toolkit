@@ -51,7 +51,6 @@ export const api = {
   getTemplates: vi.fn().mockResolvedValue([]),
   getTemplateDetail: vi.fn().mockRejectedValue(new Error("Template not found")),
   getTemplateHealth: vi.fn().mockResolvedValue({ reclassified: [], nonApproved: [], total: 0, unchecked: [], failedStacks: [] }),
-  blueprintQuery: vi.fn().mockResolvedValue({ ok: true, data: {} }),
   getEvents: vi.fn().mockResolvedValue({ results: [], unreadable: [] }),
   getDeploys: vi.fn().mockResolvedValue([]),
   getSettings: vi.fn().mockResolvedValue(mockSettings),

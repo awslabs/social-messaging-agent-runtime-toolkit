@@ -204,10 +204,6 @@ export const api = {
     return get("/templates/health");
   },
 
-  async blueprintQuery<T = Record<string, unknown>>(stackId: string, eventType: string, data?: Record<string, unknown>): Promise<{ ok: boolean; data: T }> {
-    return post(`/stacks/${segment(stackId)}/blueprint-query`, { event_type: eventType, data: data ?? {} });
-  },
-
   /**
    * Events of one stack, or of every stack, with the event logs that were not
    * read in full.
