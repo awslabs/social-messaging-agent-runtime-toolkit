@@ -337,14 +337,14 @@ def test_a_naive_time_in_the_largest_offset_is_not_read_as_utc():
     assert _notice("invoke_agent", stamp, KIRITIMATI)[0] == "refused"
 
 
-def test_a_time_in_a_spring_forward_gap_takes_the_offset_before_it():
-    # 02:30 on 2027-03-14 does not exist in New York; fold=0 reads it at
-    # EST, 07:30Z, as java.time moves it to 03:30 EDT.
+def test_a_time_in_a_spring_forward_gap_is_checked_at_the_earlier_instant():
+    # 02:30 does not exist in New York; check 06:30Z, the earlier of
+    # the two offset interpretations, regardless of how EventBridge reads it.
     gap = "at(2027-03-14T02:30:00)"
-    at_0716 = datetime(2027, 3, 14, 7, 16, tzinfo=UTC)
-    at_0717 = datetime(2027, 3, 14, 7, 17, tzinfo=UTC)
-    assert _notice("invoke_agent", gap, NEW_YORK, at_0716) == ("ok", None)
-    assert _notice("invoke_agent", gap, NEW_YORK, at_0717)[0] == "refused"
+    at_0616 = datetime(2027, 3, 14, 6, 16, tzinfo=UTC)
+    at_0617 = datetime(2027, 3, 14, 6, 17, tzinfo=UTC)
+    assert _notice("invoke_agent", gap, NEW_YORK, at_0616) == ("ok", None)
+    assert _notice("invoke_agent", gap, NEW_YORK, at_0617)[0] == "refused"
 
 
 def test_a_repeated_local_time_is_its_first_occurrence():
