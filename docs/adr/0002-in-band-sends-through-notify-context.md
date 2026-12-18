@@ -23,13 +23,13 @@ The same path is also where a prompt injection would try to redirect a reply. `n
 
 ## Decision
 
-Every message a tool sends during an agent turn goes through `socialagent_notify_context()`. Inside the context, `notify.send_text`, `send_message` and `send_template` do not call the Lambda: they append to a per-invocation queue, which the entrypoint returns as `SocialAgentResponse.outbound_messages`. The webhook Lambda sends the queued messages after the turn completes and before the agent's text reply, and every queued message is delivered to the conversation's sender. A `phone` on a queued message that differs from the sender is logged and ignored, and a `to` inside a message payload is dropped with a warning. `immediate=True` bypasses the queue for the cases that need it (typing indicators, a send that must survive a failed turn, a send to another number), and refuses `log_to_memory=True`, so no mid-turn path writes memory.
+Every message a tool sends during an agent turn goes through `socialagent_notify_context()`. Inside the context, `notify.send_text`, `send_message` and `send_template` do not call the Lambda: they append to a per-invocation queue, which the entrypoint returns as `SocialAgentResponse.outbound_messages`. The webhook Lambda sends the queued messages after the turn completes and before the agent's text reply, and every queued message is delivered to the conversation's sender. A `phone` on a queued message that differs from the sender is logged and ignored, and a `to` inside a message payload is dropped with a warning. `immediate=True` bypasses the queue for the cases that need it (typing indicators, a send that must survive a failed turn), and refuses `log_to_memory=True`, so no mid-turn path writes memory.
 
 ## Alternatives considered
 
 - **Direct `notify` calls from tools, with a memory repair step.** Detecting and repairing a mismatched `toolUse`/`toolResult` pair after the fact is guesswork about what the session should have been. Rejected; the queue removes the cause instead of treating the symptom.
 - **Honour the `phone` the tool passes, and trust the system prompt to keep the model honest.** A system prompt is advice to the model, not a control; a user's message is untrusted input. Rejected. The recipient is pinned Lambda-side where model output cannot reach it.
-- **A `msg["phone"]` fallback in the drain for the legitimate cross-phone case.** Any fallback the model can trigger is the redirect it was meant to prevent. Rejected; cross-phone sends use `immediate=True` with a recipient taken from `tool_context.invocation_state["phone"]` or project code, never from a tool argument.
+- **A `msg["phone"]` fallback in the drain for the legitimate cross-phone case.** Any fallback the model can trigger is the redirect it was meant to prevent. Rejected. Sends to another phone belong in an event or scheduler handler.
 
 ## Consequences
 
@@ -37,13 +37,13 @@ Every message a tool sends during an agent turn goes through `socialagent_notify
 - `log_to_memory` and `memory_text` have no effect on a queued message: the webhook drain never reads them. The text the agent says in its reply is what persists across turns (see [ADR-0006](0006-memory-ownership.md)).
 - If the agent turn raises, the queue is dropped with it and the user gets the generic error text. A send that must survive that uses `immediate=True`, whose failures are logged and swallowed.
 - The webhook sends consecutive messages `outbound_gap_seconds` apart, because WhatsApp can deliver back-to-back messages out of order.
-- Since the next release, a send to another phone comes from an event or scheduler handler: the notification Lambda sends agent code's direct sends, `immediate=True` included, only to the phone of a grant, which names the user of the turn for 15 minutes.
+- The notification Lambda sends agent code's direct sends, `immediate=True` included, only to the phone of a valid recipient grant. A turn supplies a grant for its user that lasts 15 minutes. Tools take the phone from `tool_context.invocation_state["phone"]`. Sends to other phones belong in event or scheduler handlers (see [ADR-0009](0009-direct-sends-and-delivery-records.md)).
 
 ## Open questions
 
 Things this record does not settle, or that review may want to challenge. A question that gets answered moves into Decision or Consequences and is removed here.
 
-- `immediate=True` bypasses the queue and pins no recipient; is a project-side allow-list of recipients worth the complexity, or is "take the phone from `invocation_state`, never from a tool argument" enough?
+None.
 
 ## Enforced by
 
