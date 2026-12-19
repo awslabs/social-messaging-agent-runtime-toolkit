@@ -80,6 +80,17 @@ def test_init_creates_standalone_project_directory(tmp_project):
     assert not (tmp_project / "projects").exists()
 
 
+def test_init_from_checkout_subdirectory_uses_root_projects(tmp_path, monkeypatch):
+    source = tmp_path / "src" / "socialagent"
+    source.mkdir(parents=True)
+    monkeypatch.chdir(source)
+
+    cmd_init(_args(name="my-agent"))
+
+    assert (tmp_path / "projects" / "my-agent" / "agent.py").is_file()
+    assert not (source / "my-agent").exists()
+
+
 def test_init_creates_runnable_agent_entrypoint(tmp_project):
     """init scaffolds agent.py — the runnable AgentCore entrypoint."""
     project = _scaffold(tmp_project)
