@@ -189,7 +189,10 @@ def test_personal_assistant_interprets_pending_schedules():
     assert "scheduler sent the reminder notices and scheduled-task results" in listing
 
     text = (_PA / "src" / "skills" / "scheduling.md").read_text()
-    rule = next(line for line in text.splitlines() if "in a separate step" in line)
+    rule = next(
+        (line for line in text.splitlines() if "in a separate step" in line), ""
+    )
+    assert rule, "Missing instruction to list and create schedules in separate steps"
     for tool in (
         "list_schedules()",
         "schedule_reminder",
