@@ -32,6 +32,8 @@ Keep the current destination rule for `socialagent init <name>`. From outside th
 
 The same command can produce different relative paths depending on where it runs. To create a standalone project while developing SMART, change to a directory outside the checkout first. The current detector walks upward looking for `src/socialagent/`, so an unrelated tree with that layout also selects checkout mode.
 
+This decision leaves the quick starts in `README.md` and `docs/getting-started.md` unchanged. Both continue to lead with the checkout workflow.
+
 ## Open questions
 
 - Should checkout recognition continue to use the source directory alone, or should a future change require another toolkit-specific marker?
@@ -41,3 +43,4 @@ The same command can produce different relative paths depending on where it runs
 - `src/socialagent/cli/init.py` finds the checkout root and chooses the parent directory.
 - `tests/test_cli_init.py::test_init_creates_standalone_project_directory` checks the standalone path.
 - `tests/test_cli_init.py::test_init_from_checkout_subdirectory_uses_root_projects` checks the checkout path from a nested directory.
+- `tests/test_cli_e2e.py::test_init_inside_checkout_targets_projects_and_writes_no_tfvars` verifies the checkout destination end to end.
