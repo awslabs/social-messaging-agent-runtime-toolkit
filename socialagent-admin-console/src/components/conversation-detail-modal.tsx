@@ -129,6 +129,7 @@ function ConversationViewer({ visible, onDismiss, stackId, phoneHash, fullPhone,
   const selectionVersion = useRef(0);
   const [selectedTpl, setSelectedTpl] = useState<string>("");
   const [tplParams, setTplParams] = useState<string[]>([]);
+  const [tplError, setTplError] = useState<string | null>(null);
   const [tplDetail, setTplDetail] = useState<TemplateDetail | null>(null);
   // Template details for the open conversation only: fetched each time it opens
   // and dropped when it closes, so a body is never another stack's template of
@@ -228,6 +229,8 @@ function ConversationViewer({ visible, onDismiss, stackId, phoneHash, fullPhone,
       try {
         await api.sendTemplateMessage(stackId, fullPhone, selectedTpl, tplDetail.language, tplParams);
         setAllMessages((prev) => [...prev, { role: "assistant", content: `[Template: ${selectedTpl}]`, timestamp: new Date().toISOString() }]);
+        selectionVersion.current++;
+        setTplDetail(null);
         setSelectedTpl("");
         setTplParams([]);
         setTimeout(() => bottomRef.current?.scrollIntoView({ behavior: "smooth" }), 100);
@@ -375,6 +378,7 @@ function ConversationViewer({ visible, onDismiss, stackId, phoneHash, fullPhone,
                 disabled={sending} value={selectedTpl} onChange={(e) => {
                   const name = e.target.value;
                   const version = ++selectionVersion.current;
+                  setTplError(null);
                   setSelectedTpl(name);
                   setTplDetail(null);
                   setTplParams([]);
@@ -386,13 +390,16 @@ function ConversationViewer({ visible, onDismiss, stackId, phoneHash, fullPhone,
                       const count = (body?.text?.match(/\{\{\d+\}\}/g) || []).length;
                       setTplParams(new Array(count).fill(""));
                     }).catch(() => {
-                      if (version === selectionVersion.current) setError("Could not load the selected template. Select it again to retry.");
+                      if (version !== selectionVersion.current) return;
+                      setSelectedTpl("");
+                      setTplError("Could not load the selected template. Select it again to retry.");
                     });
                   }
                 }}>
                 <option value="">Select template...</option>
                 {templates.map((t) => <option key={t.name} value={t.name}>{t.name} ({t.category})</option>)}
               </select>
+              {tplError && <Alert type="error">{tplError}</Alert>}
               {tplParams.length > 0 && tplParams.map((v, i) => (
                 <input key={i} style={{ background: "#2a2e33", border: "1px solid #3a3e43", borderRadius: "8px", padding: "6px 12px", color: "#fff", fontSize: "13px" }}
                   placeholder={`Parameter {{${i + 1}}}`} value={v}

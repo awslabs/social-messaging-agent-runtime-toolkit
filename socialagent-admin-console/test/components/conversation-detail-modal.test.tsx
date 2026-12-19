@@ -220,6 +220,26 @@ describe("ConversationDetailModal reply composer", () => {
     vi.mocked(api.sendTemplateMessage).mockClear();
   });
 
+  it("allows retrying the same template after a load failure", async () => {
+    vi.mocked(api.getTemplates).mockResolvedValue([listed("first", "bot-dev")]);
+    vi.mocked(api.getTemplateDetail)
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce(template("first", "Recovered"));
+    render(viewer("bot-dev"));
+    fireEvent.click(await screen.findByRole("button", { name: "Template" }));
+    await screen.findByRole("option", { name: "first (UTILITY)" });
+    const select = screen.getByRole("combobox");
+    const pick = () => fireEvent.change(select, { target: { value: "first" } });
+    pick();
+    await screen.findByText(/Could not load the selected template/);
+    expect(select).toHaveValue("");
+    expect(screen.getByRole("button", { name: "Send template" })).toBeDisabled();
+    pick();
+    await screen.findByText("Recovered");
+    expect(screen.queryByText(/Could not load the selected template/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Send template" })).toBeEnabled();
+  });
+
   it("sends only the current template's language and parameters", async () => {
     vi.mocked(api.getTemplates).mockResolvedValue(["first", "slow", "last"].map(name => listed(name, "bot-dev")));
     let finishSlow!: (value: TemplateDetail) => void;
