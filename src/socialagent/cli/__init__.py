@@ -46,6 +46,7 @@ def _version() -> str:
 
 def main() -> None:
     """SMART command-line interface entry point."""
+    # Any terminal encoding can lack a character in a progress message.
     for stream in (sys.stdout, sys.stderr):
         if getattr(stream, "errors", None) in ("strict", "surrogateescape") and hasattr(
             stream, "reconfigure"

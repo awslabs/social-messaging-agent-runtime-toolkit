@@ -117,6 +117,8 @@ def run(
             stdout=pipe,
             stderr=pipe,
             text=True,
+            encoding="utf-8",
+            errors="replace",
         )
     except FileNotFoundError as exc:
         raise CommandError(

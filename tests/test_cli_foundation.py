@@ -17,6 +17,30 @@ from socialagent.cli._runner import CommandError, run
 # ── _runner.run ───────────────────────────────────────────────────────────────
 
 
+def test_run_captures_utf8_under_ascii_locale():
+    import os
+    import subprocess
+
+    script = """
+import sys
+from socialagent.cli._runner import run
+
+child = (
+    "import sys; sys.stdout.buffer.write(bytes.fromhex('c2bf45')); "
+    "sys.stderr.buffer.write(bytes.fromhex('c3a9ff'))"
+)
+result = run([sys.executable, "-c", child], capture=True)
+assert result.stdout == chr(191) + "E"
+assert result.stderr == chr(233) + chr(0xFFFD)
+"""
+    subprocess.run(
+        [sys.executable, "-c", script],
+        env=dict(os.environ, LC_ALL="C", PYTHONUTF8="0", PYTHONCOERCECLOCALE="0"),
+        check=True,
+        timeout=30,
+    )
+
+
 def test_run_capture_returns_output():
     r = run([sys.executable, "-c", "print('hi')"], capture=True)
     assert r.returncode == 0
