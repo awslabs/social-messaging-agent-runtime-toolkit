@@ -52,6 +52,12 @@ export default function ConversationsPage({ navigate }: { navigate: (href: strin
     refresh();
   };
 
+  // The stack selector and refresh stay on the page when the list fails, so a
+  // failing stack can be switched back to All stacks without leaving the page.
+  const stackSelect = <Select inlineLabelText="Stack" selectedOption={stackFilter} options={stackOptions ?? [{ label: "All stacks", value: "all" }]} onChange={({ detail }) => setStackFilter(detail.selectedOption as typeof stackFilter)} />;
+  const refreshButton = <Button iconName="refresh" variant="icon" onClick={refresh} />;
+  const description = "Conversations across all stacks from AgentCore Memory.";
+
   return (
     <>
       <ConversationDetailModal visible={!!selectedConvo} onDismiss={() => setSelectedConvo(null)} stackId={selectedConvo?.stack ?? ""} phoneHash={selectedConvo?.phoneHash ?? ""} fullPhone={selectedConvo?.fullPhone ?? ""} onDelete={() => { setSelectedItems([]); refresh(); }} />
@@ -69,9 +75,19 @@ export default function ConversationsPage({ navigate }: { navigate: (href: strin
       <SpaceBetween size="l">
         {flash.length > 0 && <Flashbar items={flash.map((f, i) => ({ ...f, id: String(i), dismissible: true, onDismiss: () => setFlash([]) }))} />}
         {error ? (
-          <Alert type="error" header="Failed to load conversations" action={<Button iconName="refresh" onClick={refresh}>Retry</Button>}>
-            {error}
-          </Alert>
+          <SpaceBetween size="l">
+            <Header variant="h1" description={description}
+              actions={
+                <SpaceBetween direction="horizontal" size="xs">
+                  {stackSelect}
+                  {refreshButton}
+                </SpaceBetween>
+              }
+            >Conversations</Header>
+            <Alert type="error" header="Failed to load conversations" action={<Button iconName="refresh" onClick={refresh}>Retry</Button>}>
+              {error}
+            </Alert>
+          </SpaceBetween>
         ) : (
         <Table
           variant="full-page" stickyHeader resizableColumns selectionType="multi"
@@ -89,14 +105,14 @@ export default function ConversationsPage({ navigate }: { navigate: (href: strin
             { id: "memoryId", header: "Memory ID", minWidth: 200, cell: (c) => <Box variant="code">{c.memoryId}</Box> },
           ]}
           header={
-            <Header variant="awsui-h1-sticky" counter={`(${filtered.length})`} description="Conversations across all stacks from AgentCore Memory."
+            <Header variant="awsui-h1-sticky" counter={`(${filtered.length})`} description={description}
               actions={
                 <SpaceBetween direction="horizontal" size="xs">
                   <Button disabled={selectedItems.length === 0 || !admin.allowed} disabledReason={admin.reason} onClick={() => setConfirmDelete(true)}>
                     Delete selected ({selectedItems.length})
                   </Button>
-                  <Select inlineLabelText="Stack" selectedOption={stackFilter} options={stackOptions ?? [{ label: "All stacks", value: "all" }]} onChange={({ detail }) => setStackFilter(detail.selectedOption as typeof stackFilter)} />
-                  <Button iconName="refresh" variant="icon" onClick={refresh} />
+                  {stackSelect}
+                  {refreshButton}
                 </SpaceBetween>
               }
             >Conversations</Header>

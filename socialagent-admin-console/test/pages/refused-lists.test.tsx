@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, it, expect, afterEach, vi } from "vitest";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import createWrapper from "@cloudscape-design/components/test-utils/dom";
 import StatePage from "@/pages/state";
 import ConversationsPage from "@/pages/conversations";
@@ -42,7 +42,7 @@ const pages = [
     renderPage: () => <StatePage navigate={noop} />,
     mock: () => vi.mocked(api.listAllState),
     empty: "No user state stored across any stack.",
-    zero: "0 keys, 0 users, 0 stacks",
+    zero: "(0 keys, 0 users, 0 stacks)",
     row: "counter#visits",
     loadingText: "Loading state...",
     successEmpty: [] as unknown,
@@ -170,5 +170,66 @@ describe.each(pages)("$name page", ({ renderPage, mock, empty, zero, row, loadin
     expect(await screen.findByText(row)).toBeInTheDocument();
     expect(screen.queryByText(/Requires 'operator' group membership/)).not.toBeInTheDocument();
     expect(screen.queryByText(empty)).not.toBeInTheDocument();
+  });
+});
+
+// Conversations and Templates load per stack. A stack whose list is refused
+// must not take the stack selector away with the table: the page keeps the
+// selector and refresh above the error, so All stacks can be picked again
+// without leaving the page.
+const stackFiltered = [
+  {
+    name: "Conversations",
+    renderPage: () => <ConversationsPage navigate={noop} />,
+    mock: () => vi.mocked(api.getConversations),
+    row: "hash-1",
+    populated: [conversation] as unknown,
+  },
+  {
+    name: "Templates",
+    renderPage: () => <TemplatesPage navigate={noop} />,
+    mock: () => vi.mocked(api.listTemplates),
+    row: "dev_bot_welcome",
+    populated: { templates: [template], failedStacks: [] } as unknown,
+  },
+] as const;
+
+/** The page's stack selector, found in the page header's actions. */
+function stackSelect() {
+  const select = createWrapper().findHeader()?.findActions()?.findSelect();
+  if (!select) throw new Error("no stack selector in the page header");
+  return select;
+}
+
+async function pickStack(value: string) {
+  const select = stackSelect();
+  select.openDropdown();
+  await waitFor(() => expect(select.findDropdown().findOptionByValue(value)).not.toBeNull());
+  select.selectOptionByValue(value);
+}
+
+describe.each(stackFiltered)("$name page stack selector", ({ renderPage, mock, row, populated }) => {
+  it("keeps the selector above the error so a refused stack can be switched back to All stacks", async () => {
+    mock().mockImplementation(((stack: string) =>
+      stack === "test-dev" ? Promise.reject(forbidden) : Promise.resolve(populated)) as never);
+    render(renderPage());
+    expect(await screen.findByText(row)).toBeInTheDocument();
+
+    await pickStack("test-dev");
+
+    expect(await screen.findByText(/Requires 'operator' group membership/)).toBeInTheDocument();
+    expect(table()).toBeNull();
+    expect(stackSelect().findTrigger().getElement()).toHaveTextContent("test-dev");
+    // The icon-only refresh stays beside the selector, apart from the Alert's Retry.
+    const refreshButton = createWrapper().findHeader()!.findActions()!.findButton();
+    expect(refreshButton).not.toBeNull();
+    expect(refreshButton!.getElement()).not.toHaveTextContent("Retry");
+
+    await pickStack("all");
+
+    expect(await screen.findByText(row)).toBeInTheDocument();
+    expect(screen.queryByText(/Requires 'operator' group membership/)).not.toBeInTheDocument();
+    expect(stackSelect().findTrigger().getElement()).toHaveTextContent("All stacks");
+    expect(mock()).toHaveBeenLastCalledWith("all");
   });
 });

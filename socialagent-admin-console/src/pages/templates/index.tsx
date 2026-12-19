@@ -44,13 +44,26 @@ export default function TemplatesPage({ navigate }: { navigate: (href: string) =
   // Only an explicit false: a backend that predates the field checked them all.
   const unchecked = items.filter((t) => t.checked === false);
 
+  // The stack selector and refresh stay on the page when the list fails, so a
+  // failing stack can be switched back to All stacks without leaving the page.
+  const controls = (
+    <SpaceBetween direction="horizontal" size="xs">
+      <Select inlineLabelText="Stack" selectedOption={stackFilter} options={stackOptions ?? [{ label: "All stacks", value: "all" }]} onChange={({ detail }) => setStackFilter(detail.selectedOption as typeof stackFilter)} />
+      <Button iconName="refresh" variant="icon" onClick={refresh} />
+    </SpaceBetween>
+  );
+  const description = "All WhatsApp message templates across deployed SMART stacks.";
+
   return (
     <>
       <TemplatePreviewModal visible={!!previewTemplate} onDismiss={() => setPreviewTemplate(null)} stackId={previewTemplate?.stack ?? ""} templateName={previewTemplate?.name ?? ""} />
       {error ? (
-        <Alert type="error" header="Failed to load templates" action={<Button iconName="refresh" onClick={refresh}>Retry</Button>}>
-          {error}
-        </Alert>
+        <SpaceBetween size="l">
+          <Header variant="h1" description={description} actions={controls}>Templates</Header>
+          <Alert type="error" header="Failed to load templates" action={<Button iconName="refresh" onClick={refresh}>Retry</Button>}>
+            {error}
+          </Alert>
+        </SpaceBetween>
       ) : (
       <>
       <SpaceBetween size="s">
@@ -106,14 +119,7 @@ export default function TemplatesPage({ navigate }: { navigate: (href: string) =
           { id: "actions", header: "Actions", minWidth: 80, cell: (t) => <ButtonDropdown variant="inline-icon" expandToViewport items={[{ id: "preview", text: "Preview" }, { id: "stack", text: "Go to stack" }]} onItemClick={({ detail }) => { if (detail.id === "preview") setPreviewTemplate({ stack: t.stack, name: t.name }); else navigate(`#/stacks/${t.stack}`); }} /> },
         ]}
         header={
-          <Header variant="awsui-h1-sticky" counter={`(${filtered.length})`} description="All WhatsApp message templates across deployed SMART stacks."
-            actions={
-              <SpaceBetween direction="horizontal" size="xs">
-                <Select inlineLabelText="Stack" selectedOption={stackFilter} options={stackOptions ?? [{ label: "All stacks", value: "all" }]} onChange={({ detail }) => setStackFilter(detail.selectedOption as typeof stackFilter)} />
-                <Button iconName="refresh" variant="icon" onClick={refresh} />
-              </SpaceBetween>
-            }
-          >Templates</Header>
+          <Header variant="awsui-h1-sticky" counter={`(${filtered.length})`} description={description} actions={controls}>Templates</Header>
         }
         filter={<TextFilter filteringText={filterText} filteringPlaceholder="Find templates" onChange={({ detail }) => setFilterText(detail.filteringText)} />}
         pagination={<Pagination currentPageIndex={1} pagesCount={1} />}
