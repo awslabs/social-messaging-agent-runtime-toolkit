@@ -34,6 +34,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from botocore.exceptions import ClientError
 
+from socialagent.cli._deploy import _turn_starting_handlers
 from socialagent.constants import (
     AGENT_TURN_OPERATIONS,
     NOTIFICATION_SCHEDULE_OPERATIONS,
@@ -518,52 +519,6 @@ def test_only_a_recurring_agent_turn_gets_a_start_date(created):
     ):
         assert schedules[label]["start_date"] is None, label
     assert schedules["schedule_task_15"]["out"]["status"] == "scheduled"
-
-
-def _turn_starting_handlers(path: Path) -> set[str]:
-    """The ``@app.on_schedule("X")`` operations in ``path`` whose handler
-    starts an agent turn: it calls ``invoke_runtime`` or ``call_runtime``, or
-    a function of the module that does."""
-    tree = ast.parse(path.read_text())
-    functions = {
-        node.name: node
-        for node in tree.body
-        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
-    }
-
-    def called(node: ast.AST) -> set[str]:
-        names = set()
-        for call in ast.walk(node):
-            if isinstance(call, ast.Call):
-                func = call.func
-                if isinstance(func, ast.Name):
-                    names.add(func.id)
-                elif isinstance(func, ast.Attribute):
-                    names.add(func.attr)
-        return names
-
-    starts_turn = {"invoke_runtime", "call_runtime"}
-    changed = True
-    while changed:
-        changed = False
-        for name, node in functions.items():
-            if name not in starts_turn and called(node) & starts_turn:
-                starts_turn.add(name)
-                changed = True
-
-    operations = set()
-    for node in functions.values():
-        for decorator in node.decorator_list:
-            if (
-                isinstance(decorator, ast.Call)
-                and isinstance(decorator.func, ast.Attribute)
-                and decorator.func.attr == "on_schedule"
-                and decorator.args
-                and isinstance(decorator.args[0], ast.Constant)
-                and node.name in starts_turn
-            ):
-                operations.add(decorator.args[0].value)
-    return operations
 
 
 def test_the_agent_turn_operations_are_the_blueprint_handlers_that_start_a_turn(

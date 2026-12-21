@@ -66,7 +66,7 @@ def test_no_handlers_is_fine_with_the_flag_off(tmp_path):
 def test_the_keyword_form_of_the_decorator_is_found(tmp_path):
     config, d = _project(
         tmp_path,
-        '@app.on_schedule(name="visit_reminder")\nasync def h(d, c): ...\n',
+        '@app.on_schedule(operation="visit_reminder")\nasync def h(d, c): ...\n',
         None,
     )
     assert schedule_handlers_without_lambda(config, d) == ["visit_reminder"]
@@ -155,3 +155,35 @@ def test_deploy_warns_but_does_not_block(tmp_path, capsys, monkeypatch):
     _deploy.warn_if_schedule_handlers_without_lambda(config, d)
     out = capsys.readouterr().out
     assert "reminder" in out and "scheduler_lambda" in out
+
+
+def test_only_turn_handlers_without_notice_are_reported(tmp_path):
+    from socialagent.cli._deploy import turn_handlers_without_notice
+
+    config, project = _project(
+        tmp_path,
+        """
+@app.on_schedule("digest")
+async def digest(data, ctx):
+    await ask(data)
+
+def ask(data):
+    return call_runtime(data)
+
+@app.on_schedule(operation="followup")
+def followup(data, ctx):
+    invoke_runtime(data)
+
+@app.on_schedule("invoke_agent")
+def agent(data, ctx):
+    invoke_runtime(data)
+
+@app.on_schedule("reminder")
+def reminder(data, ctx):
+    ctx.send_text("hi")
+""",
+        True,
+    )
+    (project / "handlers" / "invalid.py").write_bytes(b"\xff")
+    (project / "handlers" / "incomplete.py").write_text("def unfinished(")
+    assert turn_handlers_without_notice(config, project) == ["digest", "followup"]
