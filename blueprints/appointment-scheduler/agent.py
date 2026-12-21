@@ -225,6 +225,9 @@ async def invoke(payload: dict, context: object = None) -> dict:
     # one the question was open for, whatever order the two landed in.
     turn_started_at = time.time()
     phone = payload.get("phone", "")
+    # Advance even when the model never calls a tool or the turn fails. A
+    # late write from an abandoned turn cannot revive an older question.
+    appointment_turn = await state.atomic_increment(phone, "appointment_turn")
     booking = await state.get(phone, "booking")
 
     sm = create_session_manager(payload)
@@ -248,6 +251,7 @@ async def invoke(payload: dict, context: object = None) -> dict:
         "message_type": meta.get("message_type", ""),
         "message_id": meta.get("message_id", ""),
         "turn_started_at": turn_started_at,
+        "appointment_turn": appointment_turn,
         "language": (booking or {}).get("language", "en"),
     }
     try:

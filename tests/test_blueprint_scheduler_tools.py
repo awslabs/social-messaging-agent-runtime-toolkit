@@ -288,10 +288,12 @@ PHONE = "+15551234567"
 import time as _time
 BOOKING_NAME = "Downtown Loft"
 async def _pending(phone, key):
-    # the question cancel_visit recorded: fresh, about this booking, asked by another message
-    return {"asked_at": int(_time.time()), "booking": [BOOKING_NAME, "", ""], "asked_by": ["m-ask"]} if key == "cancel_pending" else None
+    if key == "delivery#" + "a" * 32:
+        return _time.time() - 1
+    return {"asked_at": int(_time.time()) - 2, "booking": [BOOKING_NAME, "", ""], "asked_by": ["m-ask"],
+            "receipt_id": "a" * 32, "turn": 1} if key == "cancel_pending" else None
 t.state.get = _pending
-ctx = Ctx({"phone": PHONE, "booking": {"property": "Downtown Loft"}, "prompt": "yes", "message_type": "text", "message_id": "m-yes"})
+ctx = Ctx({"phone": PHONE, "booking": {"property": "Downtown Loft"}, "prompt": "yes", "message_type": "text", "message_id": "m-yes", "appointment_turn": 2})
 run(t.execute_action(action_name="book_visit", params={"property_name": "Downtown Loft"}, tool_context=ctx))
 run(t.execute_action(action_name="cancel_visit", params={}, tool_context=ctx))
 exercised = ["execute_action"]
@@ -424,10 +426,12 @@ t.state.delete = _noop
 import time as _time
 BOOKING_NAME = "Garden House"
 async def _pending(phone, key):
-    # the question cancel_visit recorded: fresh, about this booking, asked by another message
-    return {"asked_at": int(_time.time()), "booking": [BOOKING_NAME, "", ""], "asked_by": ["m-ask"]} if key == "cancel_pending" else None
+    if key == "delivery#" + "a" * 32:
+        return _time.time() - 1
+    return {"asked_at": int(_time.time()) - 2, "booking": [BOOKING_NAME, "", ""], "asked_by": ["m-ask"],
+            "receipt_id": "a" * 32, "turn": 1} if key == "cancel_pending" else None
 t.state.get = _pending
-ctx = Ctx({"phone": "+15551234567", "booking": {"car": "Garden House"}, "prompt": "[Button reply: Yes, cancel]", "message_type": "button_reply"})
+ctx = Ctx({"phone": "+15551234567", "booking": {"car": "Garden House"}, "prompt": "[Button reply: Yes, cancel]", "message_type": "button_reply", "appointment_turn": 2})
 out = run(t.execute_action(action_name="cancel_visit", params={}, tool_context=ctx))
 print(json.dumps({"out": out}))
 """

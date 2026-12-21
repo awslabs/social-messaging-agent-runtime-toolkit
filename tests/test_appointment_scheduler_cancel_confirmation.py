@@ -52,6 +52,8 @@ sent, deleted, cancelled, store, puts, scheduled = [], [], [], {}, [], []
 async def fake_send(phone, msg, **kw):
     assert not kw.get("immediate"), "the confirmation must go through the queue"
     sent.append({"phone": phone, "msg": msg})
+    if kw.get("receipt_id"):
+        store[(phone, "delivery#" + kw["receipt_id"])] = time.time()
 async def fake_get(phone, key):
     return store.get((phone, key))
 async def fake_put(phone, key, data, ttl_minutes=None):
@@ -167,6 +169,8 @@ def turn(step, booking, message_id):
     elif next_turn_start["at"] is not None:
         s["turn_started_at"] = next_turn_start["at"]
         next_turn_start["at"] = None
+    key = (PHONE, "counter#appointment_turn")
+    store[key] = s["appointment_turn"] = store.get(key, 0) + 1
     ctx = Ctx(s)
     return asyncio.run(t.execute_action(action_name="cancel_visit", params={}, tool_context=ctx))
 
@@ -655,7 +659,12 @@ import socialagent_runtime.scheduler as scheduler
 sent, deleted, store, seen = [], [], {}, []
 
 async def fake_send(phone, msg, **kw):
-    sent.append(phone)
+    sent.append(kw.get("receipt_id"))
+async def increment(phone, name):
+    key = (phone, "counter#" + name)
+    store[key] = store.get(key, 0) + 1
+    return store[key]
+state.atomic_increment = increment
 async def fake_get(phone, key):
     return store.get((phone, key))
 async def fake_put(phone, key, data, ttl_minutes=None):
@@ -694,6 +703,8 @@ class FakeAgent:
         seen.append({k: invocation_state.get(k) for k in ("phone", "prompt", "message_type", "message_id", "language", "booking", "turn_started_at")})
         if RAISE["on"]:
             raise RuntimeError("model call failed")
+        if prompt == "What's the address?":
+            return json.dumps({"status": "answered"})
         from src import tools as t
         coro = t.execute_action(action_name="cancel_visit", params={}, tool_context=Ctx(invocation_state))
         with concurrent.futures.ThreadPoolExecutor(max_workers=1) as ex:
@@ -723,10 +734,32 @@ def fresh(pending=None):
     sent.clear(); deleted.clear(); store.clear(); seen.clear()
     store[(PHONE, "booking")] = dict(BOOKING)
     if pending:
-        store[(PHONE, "cancel_pending")] = {"asked_at": int(time.time()), "booking": ["Downtown Loft", "Thursday, October 29", "9:00 AM"], "asked_by": list(pending)}
+        store[(PHONE, "cancel_pending")] = {"asked_at": int(time.time()), "booking": ["Downtown Loft", "Thursday, October 29", "9:00 AM"], "asked_by": list(pending), "turn": 1, "receipt_id": "a" * 32}
+        store[(PHONE, "counter#appointment_turn")] = 1
+        store[(PHONE, "delivery#" + "a" * 32)] = time.time()
 
 out = {}
 # (a) what invoke() hands the tools, from the webhook's payload["socialagent"]
+for scenario in ("dropped", "unrelated", "delivered", "late", "wrong_card", "future", "legacy", "malformed"):
+    fresh()
+    invoke("Cancel my visit", "text", "ask")
+    receipt = sent[-1]
+    if scenario in ("delivered", "unrelated") and receipt:
+        store[(PHONE, "delivery#" + receipt)] = time.time()
+    if scenario in ("unrelated", "late"):
+        invoke("What's the address?", "text", "address")
+    if scenario == "late" and receipt:
+        store[(PHONE, "delivery#" + receipt)] = time.time()
+    if scenario == "wrong_card":
+        store[(PHONE, "delivery#" + "b" * 32)] = time.time()
+    if scenario == "future" and receipt:
+        store[(PHONE, "delivery#" + receipt)] = time.time() + 60
+    if scenario == "legacy":
+        store[(PHONE, "cancel_pending")].pop("receipt_id", None)
+    if scenario == "malformed" and receipt:
+        store[(PHONE, "delivery#" + receipt)] = True
+    answer = invoke("cancel it", "text", "answer")
+    out[scenario] = {**answer, "booking_left": (PHONE, "booking") in store}
 fresh()
 before = time.time()
 out["ask"] = {**invoke("Cancel my visit", "text", "m-1"), "seen": seen[-1], "pending": store.get((PHONE, "cancel_pending")),
@@ -863,6 +896,8 @@ def test_the_first_call_asks_with_the_cards_own_buttons_and_cancels_nothing(out)
         )
         assert "message_id" not in c["pending"], name
         assert set(c["pending"]) == {
+            "turn",
+            "receipt_id",
             "asked_at",
             "asked_turn_at",
             "booking",
@@ -1916,6 +1951,29 @@ def test_drop_unasked_question_forgets_only_a_question_this_message_asked():
 def invoked(tmp_path_factory) -> dict:
     """invoke() run end to end, with the runtime app and the model stubbed."""
     return _run_script(tmp_path_factory.mktemp("invoke"), _INVOKE_DRIVER)
+
+
+@pytest.mark.parametrize(
+    "scenario",
+    [
+        "dropped",
+        "unrelated",
+        "delivered",
+        "late",
+        "wrong_card",
+        "future",
+        "legacy",
+        "malformed",
+    ],
+)
+def test_only_the_next_turn_after_a_delivered_card_can_cancel(invoked, scenario):
+    case = invoked[scenario]
+    if scenario == "delivered":
+        assert case["result"]["status"] == "cancelled"
+        assert not case["booking_left"]
+    else:
+        assert case["booking_left"]
+        assert case["result"]["status"] == "confirmation_requested"
 
 
 def test_invoke_hands_the_tools_the_message_its_type_and_its_id(invoked):

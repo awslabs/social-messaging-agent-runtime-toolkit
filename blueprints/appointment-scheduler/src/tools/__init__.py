@@ -8,6 +8,7 @@ from __future__ import annotations
 import re
 import time
 import unicodedata
+import uuid
 
 from strands import tool, ToolContext
 
@@ -604,6 +605,23 @@ async def execute_action(
         # state table is off and the handler could not write it).
         reminder_sent = await state.get(phone, "reminder_sent")
         pending = _pending_applies(recorded, booking, message_id, tapped, reminder_sent)
+        turn = tool_context.invocation_state.get("appointment_turn")
+        if pending:
+            # The pending record is only a proposal. Match the exact card, not
+            # another attachment sent in the same turn or a late previous ask.
+            token = recorded.get("receipt_id")
+            pending = (
+                type(turn) is int
+                and type(recorded.get("turn")) is int
+                and recorded.get("turn") == turn - 1
+                and isinstance(token, str)
+                and re.fullmatch(r"[0-9a-f]{32}", token) is not None
+            )
+            if pending:
+                sent_at = await state.get(phone, f"delivery#{token}")
+                pending = (
+                    type(sent_at) in (int, float) and 0 < sent_at <= turn_started_at
+                )
         if pending and is_negative(prompt, message_type):
             await state.delete(phone, "cancel_pending")
             return {
@@ -706,8 +724,11 @@ async def execute_action(
                 )
             # Built directly: the labels carry commas, which build_rich_message's
             # comma-separated `options` cannot.
+            receipt_id = uuid.uuid4().hex
             await notify.send_message(
-                phone, messages.buttons(body, [yes_label, no_label])
+                phone,
+                messages.buttons(body, [yes_label, no_label]),
+                receipt_id=receipt_id,
             )
             # The question is recorded with when, about which booking and in reply to
             # which messages, and judged on read (_pending_applies): the TTL below is
@@ -724,6 +745,8 @@ async def execute_action(
                 "cancel_pending",
                 {
                     "asked_at": int(time.time()),
+                    "turn": turn,
+                    "receipt_id": receipt_id,
                     "asked_turn_at": int(turn_started_at),
                     "booking": _booking_key(booking),
                     "asked_by": asked_by[-ASKED_BY_LIMIT:],
