@@ -961,6 +961,52 @@ def test_book_visit_stores_the_language_of_the_confirming_message(tmp_path):
     assert out["loanword"] == ["en", "en"]
 
 
+_BOOK_WITHOUT_REMINDER = (
+    _PRELUDE
+    + r"""
+from src import tools as t
+
+stored = {}
+async def put(phone, key, value, ttl_minutes=None): stored[key] = value
+async def delete(phone, key): pass
+t.state.put = put
+t.state.delete = delete
+t.resolve_property_by_name = lambda name: {"id": "p-1", "name": "Downtown Loft", "address": "12 River St", "lat": 1.0, "lng": 2.0}
+t.resolve_slot_by_datetime = lambda property_id, date, time: {"date": "Friday", "time": "2:00 PM"}
+
+def book(error):
+    async def refuse(*args, **kwargs):
+        raise error
+    t.scheduler.schedule = refuse
+    calls.clear()
+    stored.clear()
+    ctx = Ctx({"phone": "+15551234567", "booking": None, "prompt": "yes", "language": "en"})
+    out = run(t.execute_action(action_name="book_visit", params={"property_name": "Downtown Loft"}, tool_context=ctx))
+    return {"out": out, "calls": list(calls), "booked": "booking" in stored}
+
+print(json.dumps({
+    "limit": book(t.scheduler.ScheduleLimitExceeded("limit")),
+    "refused": book(t.scheduler.ScheduleRefused("busy")),
+}))
+"""
+)
+
+
+def test_book_visit_is_booked_when_only_its_reminder_fails(tmp_path):
+    """At the schedule cap, or when the cap cannot be checked, the booking is
+    already saved: the tool says the visit is booked without a reminder, and
+    drops a reminder left from an earlier booking, instead of raising."""
+    out = _run_blueprint(tmp_path, "appointment-scheduler", _BOOK_WITHOUT_REMINDER)
+    for case in ("limit", "refused"):
+        result = out[case]
+        assert result["booked"], case
+        assert result["out"]["status"] == "booked", case
+        assert result["out"]["reminder"] == "not_set", case
+        assert [(c["fn"], c["schedule_id"], c["phone"]) for c in result["calls"]] == [
+            ("cancel", "reminder-15551234567", PHONE)
+        ], case
+
+
 def _scheduled_task_session(monkeypatch: pytest.MonkeyPatch) -> str:
     """The AgentCore session personal-assistant's invoke_agent handler runs a task in."""
     import asyncio

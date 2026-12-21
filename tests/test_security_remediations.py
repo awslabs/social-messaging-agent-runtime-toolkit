@@ -232,6 +232,20 @@ class TestScheduleLimits:
             ):
                 scheduler_mod._count_user_schedules("+15551234567")
 
+    def test_count_user_schedules_fails_closed_when_the_client_cannot_be_built(
+        self, monkeypatch: pytest.MonkeyPatch
+    ):
+        """An error building the Scheduler client is refused like a listing error."""
+        monkeypatch.setattr(scheduler_mod, "config", self._make_config())
+
+        with patch.object(
+            scheduler_mod, "_scheduler_client", side_effect=RuntimeError("no region")
+        ):
+            with pytest.raises(
+                scheduler_mod.ScheduleLimitExceeded, match="Could not check"
+            ):
+                scheduler_mod._count_user_schedules("+15551234567")
+
     def test_count_user_schedules_fails_closed_on_a_later_page(
         self, monkeypatch: pytest.MonkeyPatch
     ):
