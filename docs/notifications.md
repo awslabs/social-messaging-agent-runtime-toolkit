@@ -71,10 +71,12 @@ WhatsApp only allows initiating a conversation with a **template**. Text and ric
 import socialagent_runtime.notify as notify
 
 await notify.send_text(phone, text, *, log_to_memory=False, immediate=False)
-await notify.send_message(phone, message, *, log_to_memory=False, memory_text="", immediate=False)
+await notify.send_message(phone, message, *, log_to_memory=False, memory_text="", immediate=False, receipt_id=None)
 await notify.send_template(phone, template_name, params, *, language="es_MX", log_to_memory=False, immediate=False)
 await notify.send_typing(phone, message_id)
 ```
+
+For a queued confirmation card, pass a fresh `uuid.uuid4().hex` as `receipt_id`. After the provider accepts the card, the webhook stores a timestamp under the sender's `delivery#<receipt_id>` key for 30 minutes. This is not a read receipt. `socialagent dev` records it after rendering the options. The appointment scheduler requires this receipt and a matching previous turn before accepting an answer; a missing receipt means it asks again.
 
 `send_message` with `log_to_memory=True` requires `memory_text` — rich payloads have no auto-renderable representation:
 

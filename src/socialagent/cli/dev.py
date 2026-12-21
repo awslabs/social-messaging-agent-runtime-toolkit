@@ -30,6 +30,7 @@ from rich.prompt import Prompt
 from rich.text import Text
 
 from socialagent.constants import DEV_MODE_VALUE
+from socialagent.handlers.receipts import record_delivery
 from socialagent.providers.utils import reply_prompt
 from socialagent.types import MessageType
 from socialagent.utils.phone import normalize_phone
@@ -732,9 +733,13 @@ async def _run_loop(entrypoint, phone: str, handlers_dir: str) -> None:
         # the agent's text response: the webhook's delivery order.
         outbound_buttons: list[str] | None = None
         if isinstance(result, dict):
-            outbound_buttons = _render_outbound(
-                result.get("outbound_messages", []), phone
-            )
+            for msg in result.get("outbound_messages", []):
+                rendered = _render_outbound([msg], phone)
+                outbound_buttons = rendered or outbound_buttons
+                if rendered and "receipt_id" in msg:
+                    import socialagent_runtime.state as _state  # noqa: PLC0415
+
+                    await record_delivery(msg, phone, _state.put)
 
         if response.strip():
             _render_response(response)

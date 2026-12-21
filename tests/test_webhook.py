@@ -200,6 +200,71 @@ def test_handler_sends_outbound_messages_before_text() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "fails,token", [(True, "a" * 32), (False, "a" * 32), (False, "booking")]
+)
+def test_queued_card_receipt_is_bound_to_success_and_sender(fails, token):
+    provider = _provider()
+    events = []
+
+    async def send(phone, card):
+        events.append(("send", phone))
+        if fails:
+            raise RuntimeError("not sent")
+
+    async def put(phone, key, value, ttl_minutes):
+        events.append(("receipt", phone, key))
+
+    provider.send_message.side_effect = send
+    outbound = [
+        {
+            "operation": "send_message",
+            "phone": "+15551234567",
+            "receipt_id": token,
+            "message": {"type": "interactive", "payload": {}},
+        }
+    ]
+    with (
+        patch(
+            "socialagent.handlers.webhook._invoke_runtime", return_value=("", outbound)
+        ),
+        patch(
+            "socialagent.state.table.SocialAgentState.put",
+            new=AsyncMock(side_effect=put),
+        ),
+    ):
+        make_webhook_handler(_config(), provider)({"e": 1})
+    expected = [("send", "+525555550100")]
+    if not fails and token != "booking":
+        expected.append(("receipt", "+525555550100", "delivery#" + token))
+    assert events == expected
+
+
+def test_receipt_write_failure_does_not_retry_the_card_or_drop_the_reply() -> None:
+    provider = _provider()
+    outbound = [
+        {
+            "operation": "send_message",
+            "receipt_id": "a" * 32,
+            "message": {"type": "interactive", "payload": {}},
+        }
+    ]
+    with (
+        patch(
+            "socialagent.handlers.webhook._invoke_runtime",
+            return_value=("reply", outbound),
+        ),
+        patch(
+            "socialagent.state.table.SocialAgentState.put",
+            new=AsyncMock(side_effect=RuntimeError("offline")),
+        ) as write,
+    ):
+        make_webhook_handler(_config(), provider)({"e": 1})
+    write.assert_awaited_once()
+    provider.send_message.assert_awaited_once()
+    provider.send_text.assert_awaited_once_with("+525555550100", "reply")
+
+
 def test_handler_leaves_a_gap_before_the_text_after_attachments() -> None:
     """WhatsApp does not guarantee delivery order for messages sent back to back.
 

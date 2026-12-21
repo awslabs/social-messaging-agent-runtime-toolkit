@@ -26,6 +26,8 @@ from socialagent.constants import (
     DEFAULT_ERRORS,
 )
 from socialagent.handlers.common import gap_seconds, run_handler, text_chunks
+from socialagent.handlers.receipts import record_delivery
+from socialagent.state.table import SocialAgentState
 from socialagent.handlers.runtime_call import call_runtime, invoke_runtime
 from socialagent.media.transcriber import transcribe_audio
 from socialagent.media.attachments import stage_attachment
@@ -478,6 +480,8 @@ async def _invoke_and_respond(
                     # private bucket: the send succeeds, the media never arrives.
                     logger.warning("Outbound[%d] went out with an S3 link", i)
                     continue
+                if "receipt_id" in msg:
+                    await record_delivery(msg, phone, SocialAgentState(config).put)
             elif op == "send_text":
                 await provider.send_text(to, msg["text"])
             elif op == "send_template":
