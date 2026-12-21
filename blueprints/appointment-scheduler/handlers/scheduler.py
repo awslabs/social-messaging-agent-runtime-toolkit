@@ -125,7 +125,7 @@ async def handle_visit_reminder(data: dict, ctx: EventContext) -> None:
     SLA, so the moment the booking scheduled the reminder for (``reminder_at``) is
     not the moment it arrived.
 
-    A retried or duplicated delivery writes the marker again with a later ``at``.
+    A duplicate delivery writes the marker again with a later ``at``.
     The tool compares that moment with when the asking turn began, so the later
     value only closes more questions, never fewer: no delivery token is needed.
     """
@@ -163,8 +163,8 @@ async def handle_visit_reminder(data: dict, ctx: EventContext) -> None:
     # and which booking it was about, in the shape the tool's _booking_key computes
     # ([property, date, time]); a reminder scheduled before `date` travelled in the
     # payload stores None, which the tool reads as the current booking (one reminder
-    # per phone, and a rebook drops the marker). It is written right after the send,
-    # not before it, so `at` is a delivery and not an attempt that may have failed,
+    # per phone, and a rebook drops the marker). It is written after send_template
+    # returns, including its memory write, so a failed send leaves no marker,
     # and not later: the pin waits ten seconds, and a quick reply to the reminder
     # runs in that gap, when a question asked past the fallback window would still
     # read as live. A later `at` from a duplicate delivery only closes more
