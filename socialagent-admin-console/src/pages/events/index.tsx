@@ -23,6 +23,7 @@ import Container from "@cloudscape-design/components/container";
 import ButtonDropdown from "@cloudscape-design/components/button-dropdown";
 import { api } from "@/api/client";
 import { PARTIAL_EMPTY_TEXT } from "@/api/log-read";
+import { useCurrentRefresh } from "@/hooks/use-current-refresh";
 import { useApi } from "@/hooks/use-api";
 import type { LogRead, StackEvent } from "@/types";
 import { PayloadModal } from "@/components/payload-modal";
@@ -47,12 +48,13 @@ export default function EventsPage({ navigate }: { navigate: (href: string) => v
   const [sourceFilter, setSourceFilter] = useState({ label: "All sources", value: "all" });
   const [filterText, setFilterText] = useState("");
   const [payloadEvent, setPayloadEvent] = useState<StackEvent | null>(null);
-  const { data, loading, error, refresh } = useApi<LogRead<StackEvent>>(() => api.getEvents(stackFilter.value), [stackFilter.value]);
+  const { data, loading, error, refresh: load } = useApi<LogRead<StackEvent>>(() => api.getEvents(stackFilter.value), [stackFilter.value]);
   // useApi keeps the last answer when a load fails, which can be another
   // stack's. A failed load shows its error alone: the error names the log
   // groups a 502 could not read, and the list below must not read as none.
   const items = error ? [] : data?.results;
   const unreadable = error ? [] : data?.unreadable ?? [];
+  const refresh = useCurrentRefresh(load);
   const { data: stackOptions } = useApi(() => api.getStackOptions());
   const { data: stacks } = useApi(() => api.listStacks());
 

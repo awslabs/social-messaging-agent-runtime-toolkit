@@ -46,25 +46,36 @@ export function SendMessageModal({ visible, onDismiss, defaultStackId }: Props) 
 
   // Load templates when stack changes
   useEffect(() => {
-    if (!stack || !visible) { setTemplates([]); return; }
-    api.getTemplates(stack.value).then(setTemplates).catch(() => setTemplates([]));
+    setTemplates([]);
+    if (!stack || !visible) return;
+    let current = true;
+    api.getTemplates(stack.value)
+      .then((items) => { if (current) setTemplates(items); })
+      .catch(() => { if (current) setTemplates([]); });
+    return () => { current = false; };
   }, [stack?.value, visible]);
 
   // Load template detail when selected
   useEffect(() => {
-    if (!stack || !selectedTemplate) { setTemplateDetail(null); return; }
+    setTemplateDetail(null);
+    setParamValues([]);
+    setTemplateLoading(false);
+    if (!visible || !stack || !selectedTemplate) return;
+    let current = true;
     setTemplateLoading(true);
     api.getTemplateDetail(stack.value, selectedTemplate.value)
       .then((d) => {
+        if (!current) return;
         setTemplateDetail(d);
         setLanguage(d.language || "en");
         const body = d.components.find((c) => c.type === "BODY");
         const varCount = (body?.text?.match(/\{\{\d+\}\}/g) || []).length;
         setParamValues(new Array(varCount).fill(""));
       })
-      .catch(() => setTemplateDetail(null))
-      .finally(() => setTemplateLoading(false));
-  }, [stack?.value, selectedTemplate?.value]);
+      .catch(() => { if (current) setTemplateDetail(null); })
+      .finally(() => { if (current) setTemplateLoading(false); });
+    return () => { current = false; };
+  }, [visible, stack?.value, selectedTemplate?.value]);
 
   const handleSend = async () => {
     if (!stack || !phone) return;
@@ -84,7 +95,7 @@ export function SendMessageModal({ visible, onDismiss, defaultStackId }: Props) 
     }
   };
 
-  const canSend = stack && phone && (mode === "text" ? text : selectedTemplate);
+  const canSend = stack && phone && (mode === "text" ? text : selectedTemplate && templateDetail && !templateLoading);
 
   // Render template preview with filled params
   const renderPreview = () => {

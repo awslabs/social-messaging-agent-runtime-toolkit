@@ -18,6 +18,7 @@ import Modal from "@cloudscape-design/components/modal";
 import Flashbar from "@cloudscape-design/components/flashbar";
 import { api } from "@/api/client";
 import { deleteEach, deleteFlash, type DeleteFlash } from "@/api/bulk-delete";
+import { useCurrentRefresh } from "@/hooks/use-current-refresh";
 import { useApi } from "@/hooks/use-api";
 import { usePermission } from "@/hooks/use-groups";
 import type { Conversation } from "@/types";
@@ -33,7 +34,8 @@ export default function ConversationsPage({ navigate }: { navigate: (href: strin
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [flash, setFlash] = useState<DeleteFlash[]>([]);
-  const { data: items, loading, error, refresh } = useApi<Conversation[]>(() => api.getConversations(stackFilter.value), [stackFilter.value]);
+  const { data: items, loading, error, refresh: load } = useApi<Conversation[]>(() => api.getConversations(stackFilter.value), [stackFilter.value]);
+  const refresh = useCurrentRefresh(load);
   const { data: stackOptions } = useApi(() => api.getStackOptions());
   const admin = usePermission("admin");
 

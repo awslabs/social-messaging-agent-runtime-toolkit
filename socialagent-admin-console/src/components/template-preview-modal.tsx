@@ -25,13 +25,16 @@ export function TemplatePreviewModal({ visible, onDismiss, stackId, templateName
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    setDetail(null);
     if (!visible || !templateName) return;
+    let current = true;
     setLoading(true);
     setError(null);
     api.getTemplateDetail(stackId, templateName)
-      .then(setDetail)
-      .catch((e) => setError(e.message))
-      .finally(() => setLoading(false));
+      .then((result) => { if (current) setDetail(result); })
+      .catch((e) => { if (current) setError(e.message); })
+      .finally(() => { if (current) setLoading(false); });
+    return () => { current = false; };
   }, [visible, stackId, templateName]);
 
   const header = detail?.components.find((c) => c.type === "HEADER");
