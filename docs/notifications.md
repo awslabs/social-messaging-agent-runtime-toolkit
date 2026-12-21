@@ -169,6 +169,13 @@ Same rules apply — use `send_template` for any phone that may not have an acti
 
 ---
 
+## Matching a send to a delivery status
+
+The provider returns the original WhatsApp message id, which can encode a phone number.
+Its send log uses `message_id_hash` so you can match a delivery status without logging the id.
+In an `on_status` hook, log `message_id_hash(status.message_id)` from `socialagent.providers.utils`.
+The SDK applies the same digit masking to both log lines, even when it shortens a run of digits in the hash.
+
 ## Summary table
 
 | # | Sender | Recipient | Method | Memory written? |

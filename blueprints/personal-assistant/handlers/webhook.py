@@ -8,10 +8,11 @@ import logging
 import boto3
 
 from socialagent import SocialAgentApp, SocialAgentConfig
+from socialagent.media.attachments import media_error_label
 from socialagent.media.transcriber import transcribe_audio
 from socialagent.providers.utils import reaction_prompt
 from socialagent.types import MessageType
-from shared.bedrock import ask_model
+from shared.bedrock import NoTextResponse, ask_model
 from shared.model import MODEL_ID  # noqa: F401  (re-exported for tests and tooling)
 
 logger = logging.getLogger(__name__)
@@ -115,10 +116,8 @@ async def handle_media(message) -> str:
 
             if media_type == "application/pdf":
                 if len(doc_bytes) > PDF_MAX_BYTES:
-                    # By message id: the file name is the user's and may name them.
                     logger.warning(
-                        "Document %s is %d bytes, over Converse's %d-byte limit; name only",
-                        message.id,
+                        "Document is %d bytes, over Converse's %d-byte limit; name only",
                         len(doc_bytes),
                         PDF_MAX_BYTES,
                     )
@@ -149,7 +148,9 @@ async def handle_media(message) -> str:
                 _log_outcome("pdf", described=True)
                 return f"[User sent a document: {filename}]{suffix}\n\nDocument content:\n{summary[:4000]}"
         except Exception as e:  # noqa: BLE001
-            logger.warning("Document parsing failed: %s", e)
+            # Our own NoTextResponse reports only the Converse stop reason.
+            reason = e if isinstance(e, NoTextResponse) else media_error_label(e)
+            logger.warning("Document parsing failed: %s", reason)
         # Only a PDF goes to the model; any other document is name-only by design.
         if media_type == "application/pdf":
             _log_outcome("pdf", described=False)

@@ -9,6 +9,7 @@ Used by EUMSocialProvider.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 from datetime import UTC, datetime
 
@@ -54,6 +55,11 @@ REPLY_TYPES = frozenset(
     {MessageType.BUTTON_REPLY, MessageType.LIST_REPLY, MessageType.FORM_REPLY}
 )
 """Message types that answer an interactive message the bot sent."""
+
+
+def message_id_hash(message_id: str) -> str:
+    """Identify a message in logs and object keys without exposing the phone in its wamid."""
+    return hashlib.sha256(message_id.encode()).hexdigest()
 
 
 def reply_prompt(kind: MessageType, title: str, description: str = "") -> str:

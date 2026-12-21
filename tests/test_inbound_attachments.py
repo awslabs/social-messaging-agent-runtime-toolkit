@@ -5,7 +5,10 @@ in the runtime payload, so the agent can receive the original instead of a text
 description. Opt-in; with the flag off the payload is byte-for-byte what it was.
 """
 
+import hashlib
+import logging
 from datetime import UTC, datetime
+from io import BytesIO
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -18,6 +21,7 @@ from socialagent.media.attachments import (
     stage_attachment,
 )
 from socialagent.types import InboundMessage, MediaContent, MessageType
+from socialagent_runtime.attachments import build_prompt
 
 _TS = datetime.now(tz=UTC)
 
@@ -62,15 +66,19 @@ def _doc_msg() -> InboundMessage:
 
 
 def test_key_is_derived_from_message_id_and_mime_never_from_user_input():
-    key = attachment_key("stacks/demo", "wamid.ABC==/../x", "image/jpeg")
-    assert key.startswith(f"stacks/demo/{ATTACHMENTS_PREFIX}")
-    assert key.endswith(".jpeg")
-    assert "/.." not in key and "==" not in key.rsplit("/", 1)[1].split(".")[0]
+    message_id = "wamid.ABC==/../x"
+    key = attachment_key("/stacks/demo/", message_id, "image/jpeg")
+    digest = hashlib.sha256(message_id.encode()).hexdigest()
+    assert key == f"stacks/demo/{ATTACHMENTS_PREFIX}{digest}.jpeg"
+    assert key == attachment_key("stacks/demo", message_id, "image/jpeg; charset=utf-8")
+    # Stripping punctuation would make these two distinct messages overwrite each other.
+    assert key != attachment_key("stacks/demo", "wamid.ABC..x", "image/jpeg")
 
 
 def test_key_without_prefix_has_no_leading_slash():
     key = attachment_key("", "wamid.1", "application/pdf")
-    assert key == f"{ATTACHMENTS_PREFIX}wamid.1.pdf"
+    digest = hashlib.sha256(b"wamid.1").hexdigest()
+    assert key == f"{ATTACHMENTS_PREFIX}{digest}.pdf"
 
 
 def test_unknown_mime_is_not_staged():
@@ -84,13 +92,15 @@ def test_unknown_mime_is_not_staged():
 async def test_image_is_staged_and_described():
     provider = MagicMock(download_media=AsyncMock(return_value=b"\xff\xd8jpeg"))
     s3 = MagicMock()
-    att = await stage_attachment(_image_msg(), _config(), provider, s3=s3)
+    message, config = _image_msg(), _config()
+    att = await stage_attachment(message, config, provider, s3=s3)
+    digest = hashlib.sha256(message.id.encode()).hexdigest()
     assert att == {
         "kind": "image",
         "format": "jpeg",
         "s3": {
             "bucket": "media-bucket",
-            "key": f"stacks/demo/{ATTACHMENTS_PREFIX}wamid.ABC.jpeg",
+            "key": f"stacks/demo/{ATTACHMENTS_PREFIX}{digest}.jpeg",
         },
         "filename": None,
         "caption": "a receipt",
@@ -99,8 +109,19 @@ async def test_image_is_staged_and_described():
     s3.put_object.assert_called_once()
     kwargs = s3.put_object.call_args.kwargs
     assert kwargs["Bucket"] == "media-bucket"
+    assert kwargs["Key"] == att["s3"]["key"]
     assert kwargs["Body"] == b"\xff\xd8jpeg"
     assert kwargs["ContentType"] == "image/jpeg"
+    provider.download_media.assert_awaited_once_with(
+        "media-1", max_bytes=config.attachments_max_bytes
+    )
+
+    payload = _build_socialagent_payload(message, config, "fallback", [att])
+    assert payload["socialagent"]["message_id"] == "wamid.ABC=="
+    s3.get_object.return_value = {"Body": BytesIO(kwargs["Body"])}
+    blocks = build_prompt(payload, accepts={"image"}, s3=s3)
+    assert blocks[1]["image"]["source"]["bytes"] == b"\xff\xd8jpeg"
+    s3.get_object.assert_called_once_with(Bucket=kwargs["Bucket"], Key=kwargs["Key"])
 
 
 @pytest.mark.asyncio
@@ -113,7 +134,7 @@ async def test_document_keeps_filename_and_format():
 
 
 @pytest.mark.asyncio
-async def test_over_cap_is_not_staged_and_not_uploaded():
+async def test_over_cap_is_not_staged_and_not_uploaded(caplog):
     provider = MagicMock(download_media=AsyncMock(return_value=b"x" * 11))
     s3 = MagicMock()
     att = await stage_attachment(
@@ -121,6 +142,20 @@ async def test_over_cap_is_not_staged_and_not_uploaded():
     )
     assert att is None
     s3.put_object.assert_not_called()
+    assert "11 bytes, over the 10-byte cap" in caplog.text
+    assert "wamid" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_unsupported_type_is_logged_without_the_message_id(caplog):
+    msg = _image_msg()
+    msg.media.mime_type = "image/tiff"
+    provider = MagicMock()
+    with caplog.at_level(logging.INFO):
+        assert await stage_attachment(msg, _config(), provider, s3=MagicMock()) is None
+    provider.download_media.assert_not_called()
+    assert "unsupported type image/tiff" in caplog.text
+    assert "wamid" not in caplog.text
 
 
 @pytest.mark.asyncio
@@ -131,13 +166,15 @@ async def test_download_failure_yields_no_attachment():
 
 
 @pytest.mark.asyncio
-async def test_no_bucket_configured_yields_no_attachment():
+async def test_no_bucket_configured_yields_no_attachment(caplog):
     provider = MagicMock(download_media=AsyncMock(return_value=b"x"))
     cfg = _config()
     object.__setattr__(cfg, "_transcription_bucket", "")
     att = await stage_attachment(_image_msg(), cfg, provider, s3=MagicMock())
     assert att is None
     provider.download_media.assert_not_called()
+    assert "no media bucket configured" in caplog.text
+    assert "wamid" not in caplog.text
 
 
 @pytest.mark.asyncio
@@ -171,7 +208,7 @@ def test_payload_lists_attachments_and_keeps_prompt():
 
 
 @pytest.mark.asyncio
-async def test_staging_passes_the_cap_to_the_provider_and_handles_too_large():
+async def test_staging_passes_the_cap_to_the_provider_and_handles_too_large(caplog):
     """The provider enforces the cap before reading; staging hands it the cap
     and treats MediaTooLarge as not-staged, with a log line."""
     from socialagent.providers.eum_social import MediaTooLarge
@@ -184,3 +221,5 @@ async def test_staging_passes_the_cap_to_the_provider_and_handles_too_large():
     assert out is None
     provider.download_media.assert_awaited_once()
     assert provider.download_media.await_args.kwargs.get("max_bytes") == 10
+    assert "99 bytes, over the 10-byte cap" in caplog.text
+    assert "wamid" not in caplog.text
