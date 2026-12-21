@@ -78,7 +78,12 @@ terraform:
   enable_inbound_attachments: true
 ```
 
-Three things happen on deploy: the webhook Lambda stages each inbound image or document in the stack's media bucket under `<prefix>/media/inbound/<message-id>.<format>`, the runtime role may read that prefix (and nothing else new), and a lifecycle rule on a stack-owned bucket expires those objects after one day. The payload gains a top-level `attachments` list; `prompt` is still the text fallback, built exactly as before, so an agent that ignores `attachments` behaves as it did:
+The webhook Lambda stages each inbound image or document in the stack's media bucket under `<prefix>/media/inbound/<sha256>.<format>`.
+The file name uses the full SHA-256 digest of the original WhatsApp message id in hexadecimal, so retries use the same key without putting the id in S3 access logs.
+The runtime role gains read access only to that prefix, and a lifecycle rule on a stack-owned bucket expires those objects after one day.
+
+Use the bucket and key in the payload's `attachments` list to read the file.
+The `prompt` field still carries the text fallback for agents that ignore attachments.
 
 ```json
 {
@@ -86,7 +91,7 @@ Three things happen on deploy: the webhook Lambda stages each inbound image or d
   "phone": "+525555550100",
   "attachments": [
     {"kind": "image", "format": "jpeg",
-     "s3": {"bucket": "<media bucket>", "key": "<prefix>/media/inbound/wamid.ABC.jpeg"},
+     "s3": {"bucket": "<media bucket>", "key": "<prefix>/media/inbound/<sha256>.jpeg"},
      "filename": null, "caption": "my receipt", "size": 183204}
   ],
   "socialagent": {"version": 1, "...": "..."}

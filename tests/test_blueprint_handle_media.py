@@ -4,6 +4,7 @@
 it, with the Bedrock client stubbed at the botocore layer so the Converse request
 the hook builds is what the API would see."""
 
+import base64
 import logging
 import sys
 from pathlib import Path
@@ -202,19 +203,25 @@ async def test_pdf_over_the_converse_limit_falls_back_to_the_filename(webhook):
 
 
 @pytest.mark.asyncio
-async def test_pdf_over_the_converse_limit_is_logged_by_message_id(webhook, caplog):
-    """The file name is the user's and may name them, so the log line carries the
-    message id instead. A real message id encodes the user's number, so this line
-    is one of the two gaps still open under M6 in docs/threat-model.md; the id
-    here is a placeholder."""
+async def test_pdf_over_the_converse_limit_logs_only_the_sizes(
+    webhook, caplog, monkeypatch
+):
+    """Neither the file name nor the message id is safe to log."""
     mod, _stub = webhook
+    monkeypatch.setattr(mod, "PDF_MAX_BYTES", 10)
     mod.app.provider.download_media = AsyncMock(
         return_value=b"x" * (mod.PDF_MAX_BYTES + 1)
     )
+    message = _pdf("Ana Lopez lab results.pdf")
+    encoded = base64.b64encode(message.sender[1:].encode()).decode()
+    message.id = f"wamid.HBgM{encoded}AB=="
     with caplog.at_level(logging.DEBUG):
-        await mod.handle_media(_pdf("Ana Lopez lab results.pdf"))
-    assert "Document wamid.2 is" in caplog.text
+        out = await mod.handle_media(message)
+    assert out == "[User sent a document: Ana Lopez lab results.pdf]"
+    assert "11 bytes, over Converse's 10-byte limit" in caplog.text
+    assert encoded not in caplog.text
     assert "Ana Lopez" not in caplog.text
+    assert _outcomes(caplog) == ["Inbound pdf: fallback"]
 
 
 def _outcomes(caplog) -> list[str]:
@@ -267,14 +274,32 @@ async def test_a_pdf_says_at_info_whether_it_was_described(
     if doc_bytes is None:
         doc_bytes = b"x" * (mod.PDF_MAX_BYTES + 1)
     mod.app.provider.download_media = AsyncMock(return_value=doc_bytes)
+    message = _pdf("Ana Lopez lab results.pdf")
     if converse_error:
-        stub.add_client_error("converse", converse_error)
+        stub.add_client_error("converse", converse_error, f"failed for {message.id}")
     elif len(doc_bytes) <= mod.PDF_MAX_BYTES:
         stub.add_response("converse", _converse_response("Invoice, total 42."))
     with caplog.at_level(logging.INFO):
-        await mod.handle_media(_pdf("Ana Lopez lab results.pdf"))
+        await mod.handle_media(message)
     assert _outcomes(caplog) == [f"Inbound pdf: {expected}"]
+    if converse_error:
+        assert converse_error in caplog.text
+    assert message.id not in caplog.text
     assert "Ana Lopez" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_pdf_stop_reason_is_still_logged_on_fallback(webhook, caplog):
+    mod, stub = webhook
+    mod.app.provider.download_media = AsyncMock(return_value=b"%PDF-1.4")
+    response = _converse_response("blocked")
+    response["stopReason"] = "guardrail_intervened"
+    stub.add_response("converse", response)
+    with caplog.at_level(logging.INFO):
+        assert await mod.handle_media(_pdf()) == "[User sent a document: invoice.pdf]"
+    assert _outcomes(caplog) == ["Inbound pdf: fallback"]
+    assert "stopReason=guardrail_intervened" in caplog.text
+    assert "invoice.pdf" not in caplog.text and "wamid" not in caplog.text
 
 
 @pytest.mark.asyncio
@@ -289,11 +314,17 @@ async def test_a_failed_document_download_falls_back_to_the_name(
     """The document type is read from the name before the download, so a
     download that fails still knows whether the model would have seen it."""
     mod, _stub = webhook
-    mod.app.provider.download_media = AsyncMock(side_effect=RuntimeError("boom"))
+    message = _pdf(filename)
+    mod.app.provider.download_media = AsyncMock(
+        side_effect=RuntimeError(f"failed for {message.id}")
+    )
     with caplog.at_level(logging.INFO):
-        out = await mod.handle_media(_pdf(filename))
+        out = await mod.handle_media(message)
     assert out == f"[User sent a document: {filename}]"
     assert _outcomes(caplog) == expected
+    assert "Document parsing failed" in caplog.text
+    assert "RuntimeError" in caplog.text
+    assert message.id not in caplog.text
     assert "Ana Lopez" not in caplog.text
 
 

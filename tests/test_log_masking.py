@@ -19,19 +19,18 @@ errors that quote the number at the lines that log one, and check the factory
 under a standard formatter, under one that reads ``exc_info`` itself, and under
 OpenTelemetry's ``LoggingHandler``, which gets the masked ``exception.*`` attributes.
 
-Two gaps against that rule are still open, under M6 in docs/threat-model.md,
-and nothing here checks them. A WhatsApp message id (wamid) encodes the user's
-number, and the attachment warnings and the personal-assistant webhook's PDF
-warning log it whole; the message ids in these tests encode no number. And
-``mask_phone`` cuts only runs of five or more digits in free text, so a number
-an error writes with spaces or dashes inside a sentence is not cut; the
-exceptions here quote numbers without separators.
+A WhatsApp message id (wamid) can encode the user's number, so check for the
+encoded number too. The exceptions here quote numbers without separators.
+``mask_phone`` still misses numbers with spaces or dashes inside a sentence
+(M6 in docs/threat-model.md).
 """
 
 from __future__ import annotations
 
 import ast
 import asyncio
+import base64
+import hashlib
 import importlib.util
 import io
 import json
@@ -43,6 +42,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from botocore.exceptions import ClientError
 
 from socialagent.buffer import FlushDecision, IngestResult, MessageBuffer, store
 from socialagent.config import SocialAgentConfig
@@ -50,10 +50,11 @@ from socialagent.handlers.common import log_delivered, send_and_log
 from socialagent.handlers.event import make_event_handler
 from socialagent.handlers.scheduled import with_retry
 from socialagent.handlers.webhook import make_webhook_handler
+from socialagent.media.attachments import stage_attachment
 from socialagent.memory.writer import SocialAgentMemoryWriter
 from socialagent.providers.eum_social import EUMSocialProvider
 from socialagent.providers.utils import extract_changes
-from socialagent.types import MessageType
+from socialagent.types import MediaContent, MessageType
 from socialagent.utils.phone import install_log_masking, mask_phone
 
 _AGENT_PATH = str(Path(__file__).parent.parent / "packages" / "socialagent-runtime")
@@ -77,12 +78,15 @@ REPO = Path(__file__).resolve().parent.parent
 PHONE = "+525555550100"
 # The number with or without its country code: neither may reach a log line.
 DIGITS = "5555550100"
+ENCODED_PHONE = base64.b64encode(PHONE[1:].encode()).decode()
+WAMID = f"wamid.HBgM{ENCODED_PHONE}AB+/AQ=="
 MESSAGE_TEXT = "Take the blue pill"
 
 
 def _assert_masked(caplog: pytest.LogCaptureFixture) -> None:
     assert caplog.records, "nothing was logged, so nothing was checked"
     assert DIGITS not in caplog.text
+    assert ENCODED_PHONE not in caplog.text
     assert "blue pill" not in caplog.text
 
 
@@ -114,17 +118,65 @@ def _provider() -> MagicMock:
 # ── the provider: every outbound send ─────────────────────────────────────────
 
 
-def test_provider_send_log_masks_the_recipient(caplog):
+def test_provider_send_log_masks_the_recipient_and_message_id(caplog):
     p = EUMSocialProvider("phone-id")
     p._client = MagicMock()
-    p._client.send_whatsapp_message.return_value = {"messageId": "wamid.out"}
+    p._client.send_whatsapp_message.return_value = {"messageId": WAMID}
     with caplog.at_level(logging.DEBUG):
-        asyncio.run(p.send_text(PHONE, MESSAGE_TEXT))
-    assert "send message_id=wamid.out to=+...0100 type=text" in caplog.text
+        assert asyncio.run(p.send_text(PHONE, MESSAGE_TEXT)) == WAMID
     _assert_masked(caplog)
+    digest = hashlib.sha256(WAMID.encode()).hexdigest()
+    assert (
+        f"send message_id_hash={mask_phone(digest)} to=+...0100 type=text"
+        in caplog.text
+    )
+
+
+def test_provider_send_log_keeps_the_template_name_when_no_id_is_returned(caplog):
+    p = EUMSocialProvider("phone-id", template_prefix="demo_")
+    p._client = MagicMock()
+    p._client.send_whatsapp_message.return_value = {}
+    with patch.object(p, "_require_approved"), caplog.at_level(logging.INFO):
+        assert asyncio.run(p.send_template(PHONE, "notice", "en", [MESSAGE_TEXT])) == ""
+    _assert_masked(caplog)
+    assert (
+        "send message_id_hash= to=+...0100 type=template template=demo_notice"
+        in caplog.text
+    )
 
 
 # ── the webhook: a turn, its queued messages, and every way it can fail ───────
+
+
+@pytest.mark.parametrize("operation", ["download", "upload"])
+async def test_attachment_failure_keeps_the_cause_without_the_message_id(
+    caplog, operation
+):
+    message = _inbound()
+    message.id = WAMID
+    message.type = MessageType.IMAGE
+    message.media = MediaContent(id="media-1", mime_type="image/jpeg")
+    config = _config(_transcription_bucket="media-bucket", _media_prefix="stacks/demo")
+    provider = MagicMock(download_media=AsyncMock(return_value=b"jpeg"))
+    s3 = MagicMock()
+    if operation == "download":
+        provider.download_media.side_effect = RuntimeError(f"failed for {WAMID}")
+    else:
+        s3.put_object.side_effect = ClientError(
+            {"Error": {"Code": "AccessDenied", "Message": f"failed for {WAMID}"}},
+            "PutObject",
+        )
+
+    with caplog.at_level(logging.WARNING):
+        assert await stage_attachment(message, config, provider, s3=s3) is None
+    _assert_masked(caplog)
+    if operation == "download":
+        assert "download failed" in caplog.text and "RuntimeError" in caplog.text
+        s3.put_object.assert_not_called()
+    else:
+        assert "upload to s3://media-bucket/stacks/demo/media/inbound/" in caplog.text
+        assert "AccessDenied" in caplog.text
+        assert ENCODED_PHONE not in s3.put_object.call_args.kwargs["Key"]
 
 
 def test_a_turn_and_its_queued_messages_log_no_full_number(caplog):

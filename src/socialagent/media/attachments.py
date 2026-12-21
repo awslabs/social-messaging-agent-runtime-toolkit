@@ -17,13 +17,13 @@ type, never from anything the sender controls.
 from __future__ import annotations
 
 import logging
-import re
 from typing import TYPE_CHECKING, Any
 
 import boto3
+from botocore.exceptions import ClientError
 
 from socialagent.providers.eum_social import MediaTooLarge
-
+from socialagent.providers.utils import message_id_hash
 from socialagent.types import InboundMessage, MessageType
 
 if TYPE_CHECKING:
@@ -62,7 +62,15 @@ _FORMATS: dict[str, tuple[str, str]] = {
     "text/markdown": ("document", "md"),
 }
 
-_SAFE_ID = re.compile(r"[^A-Za-z0-9._-]")
+
+def media_error_label(exc: Exception) -> str:
+    """Keep the failure type and service code. Error text can quote a wamid."""
+    name = type(exc).__name__
+    if isinstance(exc, ClientError):
+        code = exc.response.get("Error", {}).get("Code")
+        if code and code != name:
+            return f"{name} ({code})"
+    return name
 
 
 def _kind_and_format(mime_type: str) -> tuple[str, str] | None:
@@ -72,14 +80,13 @@ def _kind_and_format(mime_type: str) -> tuple[str, str] | None:
 def attachment_key(prefix: str, message_id: str, mime_type: str) -> str | None:
     """Return the S3 key for a message's media, or ``None`` if the type is unsupported.
 
-    The key is ``<prefix>/media/inbound/<message id>.<format>``; the id is reduced to
-    a safe character set so no sender-controlled byte reaches the key.
+    S3 access logs include the key. Hash the complete id so retries use the
+    same key and ids differing only in punctuation still name distinct objects.
     """
     kf = _kind_and_format(mime_type)
     if kf is None:
         return None
-    safe_id = _SAFE_ID.sub("", message_id).strip("._-") or "message"
-    base = f"{ATTACHMENTS_PREFIX}{safe_id}.{kf[1]}"
+    base = f"{ATTACHMENTS_PREFIX}{message_id_hash(message_id)}.{kf[1]}"
     prefix = prefix.strip("/")
     return f"{prefix}/{base}" if prefix else base
 
@@ -105,15 +112,11 @@ async def stage_attachment(
     media = message.media
     kf = _kind_and_format(media.mime_type)
     if kf is None:
-        logger.info(
-            "Attachment %s has unsupported type %s", message.id, media.mime_type
-        )
+        logger.info("Attachment has unsupported type %s", media.mime_type)
         return None
     bucket = config.media_bucket
     if not bucket:
-        logger.warning(
-            "Attachment %s not staged: no media bucket configured", message.id
-        )
+        logger.warning("Attachment not staged: no media bucket configured")
         return None
     key = attachment_key(config.media_prefix, message.id, media.mime_type)
     try:
@@ -125,21 +128,19 @@ async def stage_attachment(
         )
     except MediaTooLarge as exc:
         logger.warning(
-            "Attachment %s is %d bytes, over the %d-byte cap; not staged",
-            message.id,
+            "Attachment is %d bytes, over the %d-byte cap; not staged",
             exc.size,
             exc.max_bytes,
         )
         return None
-    except Exception:
-        logger.warning("Attachment %s download failed", message.id, exc_info=True)
+    except Exception as exc:
+        logger.warning("Attachment download failed: %s", media_error_label(exc))
         return None
     if len(data) > config.attachments_max_bytes:
         # A provider that ignores max_bytes (a test double, another backend)
         # still gets the cap applied here.
         logger.warning(
-            "Attachment %s is %d bytes, over the %d-byte cap; not staged",
-            message.id,
+            "Attachment is %d bytes, over the %d-byte cap; not staged",
             len(data),
             config.attachments_max_bytes,
         )
@@ -152,13 +153,12 @@ async def stage_attachment(
             Body=data,
             ContentType=media.mime_type.split(";", 1)[0].strip(),
         )
-    except Exception:
+    except Exception as exc:
         logger.warning(
-            "Attachment %s upload to s3://%s/%s failed",
-            message.id,
+            "Attachment upload to s3://%s/%s failed: %s",
             bucket,
             key,
-            exc_info=True,
+            media_error_label(exc),
         )
         return None
     kind, fmt = kf

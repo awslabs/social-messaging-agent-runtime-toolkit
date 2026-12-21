@@ -32,6 +32,7 @@ from socialagent.providers import MessageProvider, TemplateNotApprovedError
 from socialagent.providers.utils import (
     chunk_text,
     extract_changes,
+    message_id_hash,
     parse_message,
     parse_status,
     sanitize_template_param,
@@ -179,12 +180,11 @@ class EUMSocialProvider(MessageProvider):
             metaApiVersion=self._meta_api_version,
         )
         message_id = resp.get("messageId", "")
-        # Log every send so status callbacks can be correlated by message_id.
-        # Meta silently drops some sends — pairing this log with an on_status
-        # hook's record of the same message_id is the only way to see outcomes.
+        # An on_status hook can log the same hash to trace a dropped send.
+        # The original id can encode the recipient's phone number.
         logger.info(
-            "send message_id=%s to=%s type=%s template=%s",
-            message_id,
+            "send message_id_hash=%s to=%s type=%s template=%s",
+            message_id_hash(message_id) if message_id else "",
             mask_phone(payload.get("to", "")),
             payload.get("type", ""),
             payload.get("template", {}).get("name", ""),
