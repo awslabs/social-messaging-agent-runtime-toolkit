@@ -25,10 +25,12 @@ import textwrap
 import pytest
 import yaml
 
+from socialagent.cli._errors import ConfigError
 from socialagent.cli.config_cmd import _find_tf_dir, cmd_config
 from socialagent.cli.config_file import (
     _SCHEMA_VERSION,
     TerraformOutputError,
+    _safe_load,
     file_schema_version,
     find_config,
     load,
@@ -350,8 +352,42 @@ def test_file_schema_version_rejects_a_duplicate_top_level_key(project):
 
     cfg_path.write_text(cfg_path.read_text() + "\nschema_version: 1\n")
 
-    with pytest.raises(yaml.YAMLError, match="duplicate key 'schema_version'"):
+    with pytest.raises(ConfigError, match="duplicate key 'schema_version'"):
         file_schema_version(cfg_path)
+
+
+def test_load_rejects_a_duplicate_nested_key(project):
+    cmd_config(_args("init"), _parser())
+    cfg_path = find_config(project, "dev")
+
+    cfg_path.write_text(cfg_path.read_text() + "\nextra:\n  a: 1\n  a: 2\n")
+
+    with pytest.raises(ConfigError, match="duplicate key 'a'"):
+        load(cfg_path)
+
+
+def test_safe_load_keeps_yaml_merge_keys():
+    text = (
+        "base: &base {a: 1, b: 2}\n"
+        "derived: {<<: *base, c: 3}\n"
+        "override:\n"
+        "  <<: *base\n"
+        "  a: 9\n"
+    )
+
+    assert _safe_load(text) == yaml.safe_load(text)
+    assert _safe_load(text)["derived"] == {"a": 1, "b": 2, "c": 3}
+    assert _safe_load(text)["override"] == {"a": 9, "b": 2}
+
+
+def test_load_reports_an_unhashable_key_as_invalid_yaml(project):
+    cmd_config(_args("init"), _parser())
+    cfg_path = find_config(project, "dev")
+
+    cfg_path.write_text(cfg_path.read_text() + "\n? [1, 2]\n: x\n")
+
+    with pytest.raises(ConfigError, match="not valid YAML"):
+        load(cfg_path)
 
 
 # ── save ──────────────────────────────────────────────────────────────────────

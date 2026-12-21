@@ -4,6 +4,9 @@ All notable changes to SMART, the Social Messaging Agent Runtime Toolkit, are re
 
 ## [Unreleased]
 
+### Developer experience
+- A `socialagent.<env>.yaml` that writes the same key twice in one mapping, at the top level or nested, now fails to load with the duplicate key's name and line, instead of silently keeping only the last value. Keys brought in by a YAML merge key (`<<:`) can still be overridden.
+
 ## [2026.10.0] - 2026-11-05
 
 The first public release. Everything below was in the toolkit when it was published.

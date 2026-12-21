@@ -10,7 +10,7 @@
 
 ## socialagent.&lt;env&gt;.yaml
 
-A project's configuration is one file per environment in the project directory: `socialagent.dev.yaml`, `socialagent.test.yaml` or `socialagent.prod.yaml`. It is the only configuration a developer edits, and it is meant to be committed (it holds no secret values). `socialagent init` writes `socialagent.dev.yaml`; `socialagent config init --env <env>` creates the others, copying `whatsapp.templates` and `features` from an existing environment's file so the new stack runs the same handlers.
+A project's configuration is one file per environment in the project directory: `socialagent.dev.yaml`, `socialagent.test.yaml` or `socialagent.prod.yaml`. It is the only configuration a developer edits, and it is meant to be committed (it holds no secret values). `socialagent init` writes `socialagent.dev.yaml`; `socialagent config init --env <env>` creates the others, copying `whatsapp.templates` and `features` from an existing environment's file so the new stack runs the same handlers. The CLI refuses a file that writes the same key twice in one mapping, at any level (for example a second `terraform:` block pasted at the end), and names the key and its line; plain YAML would keep only the last one. Keys a YAML merge key (`<<:`) brings in can still be overridden.
 
 Everything else is derived from it:
 

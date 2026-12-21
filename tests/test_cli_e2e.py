@@ -413,7 +413,11 @@ def test_config_tfvars_prints_generated_variables(ws, env):
     assert not (project / ".socialagent").exists()
 
     cfg = project / "socialagent.dev.yaml"
-    cfg.write_text(cfg.read_text() + "terraform:\n  not_a_var: 1\n")
+    # Inside the scaffolded terraform: block; a second terraform: key would
+    # now be rejected as a duplicate before the variable check runs.
+    text = cfg.read_text()
+    assert text.count("\nterraform:\n") == 1
+    cfg.write_text(text.replace("\nterraform:\n", "\nterraform:\n  not_a_var: 1\n", 1))
     bad = run("config", "tfvars", "--tf-dir", tf, cwd=project, env=env)
     assert bad.returncode == 1
     assert "ERROR: terraform: not_a_var is not a variable" in bad.stderr

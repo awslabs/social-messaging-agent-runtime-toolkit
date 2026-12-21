@@ -28,35 +28,47 @@ _SCHEMA_VERSION = _schema.SCHEMA_VERSION
 class _StrictDuplicateKeyLoader(yaml.SafeLoader):
     """A ``SafeLoader`` that rejects a mapping with a repeated key.
 
-    Pasting a second top-level block (for example a second ``terraform:``
-    from a README snippet) silently keeps only the last of two identical
-    keys under plain ``yaml.safe_load``, dropping the first block's
-    settings with no warning.
+    Pasting a second block (for example a second ``terraform:`` from a
+    README snippet) silently keeps only the last of two identical keys
+    under plain ``yaml.safe_load``, dropping the first block's settings
+    with no warning. The check applies to every mapping, not only the top
+    level. Keys brought in by a ``<<:`` merge key may still be overridden,
+    as YAML allows; only keys written twice in the same mapping are
+    rejected.
     """
 
-
-def _construct_mapping_no_duplicates(
-    loader: yaml.SafeLoader, node: yaml.MappingNode
-) -> dict[str, Any]:
-    mapping: dict[str, Any] = {}
-    for key_node, value_node in node.value:
-        key = loader.construct_object(key_node, deep=False)
-        if key in mapping:
-            raise yaml.YAMLError(
-                f"duplicate key {key!r} at line {key_node.start_mark.line + 1}"
-            )
-        mapping[key] = loader.construct_object(value_node, deep=False)
-    return mapping
-
-
-_StrictDuplicateKeyLoader.add_constructor(
-    yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _construct_mapping_no_duplicates
-)
+    def construct_mapping(
+        self, node: yaml.MappingNode, deep: bool = False
+    ) -> dict[Any, Any]:
+        seen: set[Any] = set()
+        for key_node, _ in node.value:
+            if key_node.tag == "tag:yaml.org,2002:merge":
+                continue
+            key = self.construct_object(key_node, deep=deep)
+            try:
+                duplicate = key in seen
+            except TypeError:
+                # Unhashable key: the base constructor raises a ConstructorError.
+                break
+            if duplicate:
+                raise yaml.constructor.ConstructorError(
+                    problem=f"duplicate key {key!r} at line {key_node.start_mark.line + 1}"
+                )
+            seen.add(key)
+        # SafeConstructor.construct_mapping resolves ``<<:`` merge keys.
+        return super().construct_mapping(node, deep=deep)
 
 
 def _safe_load(text: str) -> Any:
-    """Like ``yaml.safe_load``, but raises on a mapping with a duplicate key."""
-    return yaml.load(text, Loader=_StrictDuplicateKeyLoader)
+    """Like ``yaml.safe_load``, but raises on a mapping with a duplicate key.
+
+    Built from ``SafeLoader``, so it constructs only plain YAML types.
+    """
+    loader = _StrictDuplicateKeyLoader(text)
+    try:
+        return loader.get_single_data()
+    finally:
+        loader.dispose()
 
 
 def error_message_env_vars(config: dict[str, Any]) -> dict[str, str]:
@@ -126,7 +138,10 @@ def check_environment(config: dict[str, Any], env_name: str, path: Path) -> None
 
 def file_schema_version(path: Path) -> int:
     """The ``schema_version`` written in *path*, before :func:`load` upgrades it."""
-    raw = _safe_load(path.read_text(encoding="utf-8")) or {}
+    try:
+        raw = _safe_load(path.read_text(encoding="utf-8")) or {}
+    except yaml.YAMLError as exc:
+        raise ConfigError(f"{path.name} is not valid YAML: {exc}") from exc
     version = raw.get("schema_version", 1) if isinstance(raw, dict) else 1
     return version if isinstance(version, int) else 1
 
