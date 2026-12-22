@@ -10,9 +10,14 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
+
+import boto3
+from botocore.exceptions import BotoCoreError, ClientError
 
 from socialagent.cli import _deploy, _infra, _schema
 from socialagent.cli._errors import CliError
@@ -22,8 +27,10 @@ from socialagent.cli._tfvars import generate as generate_tfvars
 from socialagent.cli.config_file import (
     TerraformOutputError,
     check_environment,
+    config_outputs,
     find_config,
     load,
+    read_terraform_outputs,
     save,
     populate_outputs,
     _SCHEMA_VERSION,
@@ -197,6 +204,128 @@ def _cmd_sync(args: argparse.Namespace) -> None:
     )
 
 
+def _webhook_variables(
+    webhook_arn: str, region: str, environment: str, runtime_arn: str
+) -> dict[str, str]:
+    try:
+        client = boto3.client("lambda", region_name=region)
+        webhook = client.get_function_configuration(FunctionName=webhook_arn)
+    except (BotoCoreError, ClientError) as exc:
+        raise CliError(f"could not read webhook Lambda {webhook_arn}: {exc}") from exc
+    settings = webhook.get("Environment", {})
+    if settings.get("Error"):
+        raise CliError("could not read the webhook Lambda's environment variables")
+    variables = settings.get("Variables", {})
+    if (
+        variables.get("ENVIRONMENT") != environment
+        or variables.get("AGENT_RUNTIME_ARN") != runtime_arn
+    ):
+        raise CliError("Webhook configuration does not match the Terraform stack")
+    return variables
+
+
+def _write_imported_config(path: Path, config: dict[str, Any], *, force: bool) -> None:
+    try:
+        with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+            staged = Path(tmp.name)
+        try:
+            save(staged, config)
+            if force:
+                staged.replace(path)
+            else:
+                # Publish the complete file only if the destination is still absent.
+                os.link(staged, path)
+        finally:
+            staged.unlink(missing_ok=True)
+    except FileExistsError as exc:
+        raise CliError(
+            f"{path.name} already exists; use --force to replace it"
+        ) from exc
+    except OSError as exc:
+        raise CliError(f"could not write {path.name}: {exc}") from exc
+
+
+def _cmd_import(args: argparse.Namespace) -> None:
+    """Recover the project fields recorded by Terraform and the webhook."""
+    project_dir = project_root()
+    path = find_config(project_dir, args.env)
+    if not args.force and (path.exists() or path.is_symlink()):
+        raise CliError(f"{path.name} already exists; use --force to replace it")
+    workspace = args.workspace or f"{project_dir.name}-{args.env}"
+    if not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]*", workspace):
+        raise CliError(f"invalid Terraform workspace name: {workspace!r}")
+
+    require_on_path("config import", "terraform")
+    tf_dir = _infra.find_tf_dir(project_dir, args.tf_dir)
+    raw = read_terraform_outputs(
+        str(tf_dir), workspace, runner=_runner_for(project_dir, workspace)
+    )
+    summary = raw.get("deployment_summary")
+    if not isinstance(summary, dict) or any(
+        not isinstance(summary.get(key), str) or not summary[key]
+        for key in ("project_name", "environment", "region")
+    ):
+        raise CliError(f"workspace {workspace!r} has no deployment summary")
+    if summary["environment"] != args.env:
+        raise CliError(f"workspace {workspace!r} is not a {args.env} stack")
+    runtime_arn = raw.get("runtime_arn")
+    webhook_arn = raw.get("webhook_lambda_arn")
+    if not runtime_arn or not webhook_arn:
+        raise CliError(f"workspace {workspace!r} has no deployed runtime or webhook")
+
+    region = summary["region"]
+    project = summary["project_name"]
+    config = {
+        "project": project,
+        "environment": args.env,
+        "region": region,
+        "state": {"workspace": workspace},
+        "features": {
+            "state_table": bool(raw.get("state_table_name")),
+            "scheduler_lambda": (
+                f"{args.env}-{project}-scheduler"
+                in (raw.get("lambda_function_names") or [])
+            ),
+        },
+        "outputs": config_outputs(raw),
+    }
+    errors = _schema.validate(config)
+    if errors:
+        raise CliError(f"invalid stack configuration: {'; '.join(errors)}")
+
+    variables = _webhook_variables(webhook_arn, region, args.env, runtime_arn)
+    whatsapp = {
+        key: variables[var]
+        for key, var in (
+            ("phone_number_id", "PHONE_NUMBER_ID"),
+            ("meta_phone_number_id", "SOCIALAGENT_META_PHONE_NUMBER_ID"),
+            ("template_prefix", "TEMPLATE_PREFIX"),
+        )
+        if variables.get(var)
+    }
+    if variables.get("TEMPLATES_PATH"):
+        templates = _templates_of_other_environments(project_dir, args.env)
+        if templates:
+            whatsapp["templates"] = templates
+    if whatsapp:
+        config["whatsapp"] = whatsapp
+    errors = {
+        key: variables[var]
+        for key, var in (
+            ("throttle", "ERROR_MSG_THROTTLE"),
+            ("validation", "ERROR_MSG_VALIDATION"),
+            ("generic", "ERROR_MSG_GENERIC"),
+            ("timeout", "ERROR_MSG_TIMEOUT"),
+        )
+        if variables.get(var)
+    }
+    if errors:
+        config["error_messages"] = errors
+
+    _write_imported_config(path, config, force=args.force)
+    print(f"Recovered {path}. Review deployment settings before deploying.")
+
+
 def _cmd_show(args: argparse.Namespace) -> None:
     """Show current config."""
     cfg_path = find_config(project_root(), args.env)
@@ -230,6 +359,8 @@ def cmd_config(args: argparse.Namespace, parser: argparse.ArgumentParser) -> Non
         _cmd_init(args)
     elif args.config_command == "sync":
         _cmd_sync(args)
+    elif args.config_command == "import":
+        _cmd_import(args)
     elif args.config_command == "show":
         _cmd_show(args)
     else:

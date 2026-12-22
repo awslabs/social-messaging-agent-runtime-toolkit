@@ -22,10 +22,11 @@ import subprocess
 import sys
 import textwrap
 
+import boto3
 import pytest
 import yaml
 
-from socialagent.cli import _infra
+from socialagent.cli import _infra, main
 from socialagent.cli._errors import CliError
 from socialagent.cli.config_cmd import cmd_config
 from socialagent.cli.config_file import (
@@ -295,6 +296,129 @@ def test_config_sync_fails_when_stack_not_deployed(
     assert exc.value.code == 1
     assert "has no outputs" in capsys.readouterr().err
     assert cfg_path.read_text() == before
+
+
+@pytest.fixture
+def recover_stack(project, tmp_path, monkeypatch):
+    runtime = "arn:aws:bedrock-agentcore:us-west-2:123456789012:runtime/shop-123"
+    webhook = "arn:aws:lambda:us-west-2:123456789012:function:prod-store-agent-webhook"
+    outputs = {
+        "deployment_summary": {
+            "project_name": "store-agent",
+            "environment": "prod",
+            "region": "us-west-2",
+        },
+        "runtime_arn": runtime,
+        "webhook_lambda_arn": webhook,
+        "state_table_name": "prod-store-agent-state",
+        "lambda_function_names": [
+            "prod-store-agent-webhook",
+            "prod-store-agent-scheduler",
+        ],
+        "unrelated_sensitive_output": "not-for-this-file",
+    }
+    variables = {
+        "ENVIRONMENT": "prod",
+        "AGENT_RUNTIME_ARN": runtime,
+        "PHONE_NUMBER_ID": "phone-number-id-123",
+        "TEMPLATE_PREFIX": "store_",
+        "ERROR_MSG_GENERIC": "Lo intentamos de nuevo.",
+        "UNRELATED_API_TOKEN": "never-copy-this",
+    }
+    tf_dir = tmp_path / "infra-terraform"
+    tf_dir.mkdir()
+    (tf_dir / "main.tf").write_text("# fixture\n")
+    bin_dir = tmp_path / "bin"
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+
+    class Lambda:
+        def get_function_configuration(self, *, FunctionName):
+            assert FunctionName == webhook
+            return {"FunctionArn": webhook, "Environment": {"Variables": variables}}
+
+    def client(service, *, region_name):
+        assert (service, region_name) == ("lambda", "us-west-2")
+        return Lambda()
+
+    monkeypatch.setattr(boto3, "client", client)
+
+    def invoke(*flags):
+        _write_fake_terraform(
+            bin_dir,
+            json.dumps({key: {"value": value} for key, value in outputs.items()}),
+        )
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            [
+                "socialagent",
+                "config",
+                "import",
+                "--from-stack",
+                "--env",
+                "prod",
+                "--tf-dir",
+                str(tf_dir),
+                "--workspace",
+                "store-shared",
+                *flags,
+            ],
+        )
+        main()
+
+    return invoke, variables
+
+
+def test_config_import_recovers_a_config_from_the_stack(project, recover_stack, capsys):
+    invoke, _ = recover_stack
+    invoke()
+
+    path = find_config(project, "prod")
+    config = load(path)
+    assert config["environment"] == "prod"
+    assert config["project"] == "store-agent"
+    assert config["region"] == "us-west-2"
+    assert config["state"] == {"workspace": "store-shared"}
+    assert config["features"] == {"state_table": True, "scheduler_lambda": True}
+    assert config["whatsapp"] == {
+        "phone_number_id": "phone-number-id-123",
+        "template_prefix": "store_",
+    }
+    assert config["error_messages"] == {"generic": "Lo intentamos de nuevo."}
+    assert config["outputs"]["webhook_lambda"] == "prod-store-agent-webhook"
+    contents = path.read_text()
+    assert "never-copy-this" not in contents
+    assert "not-for-this-file" not in contents
+    assert "deployment settings before deploying" in capsys.readouterr().out
+
+
+def test_config_import_only_overwrites_with_force(project, recover_stack):
+    invoke, _ = recover_stack
+    path = find_config(project, "prod")
+    path.write_text("# original\n")
+    with pytest.raises(SystemExit) as exc:
+        invoke()
+    assert exc.value.code == 1
+    assert path.read_text() == "# original\n"
+    invoke("--force")
+    assert load(path)["project"] == "store-agent"
+
+
+@pytest.mark.parametrize(
+    ("key", "value"), [("ENVIRONMENT", "test"), ("AGENT_RUNTIME_ARN", "other-runtime")]
+)
+def test_config_import_keeps_existing_file_when_webhook_disagrees(
+    project, recover_stack, capsys, key, value
+):
+    invoke, variables = recover_stack
+    path = find_config(project, "prod")
+    path.write_text("# original\n")
+    variables[key] = value
+    with pytest.raises(SystemExit) as exc:
+        invoke("--force")
+    assert exc.value.code == 1
+    assert path.read_text() == "# original\n"
+    assert "Webhook configuration does not match" in capsys.readouterr().err
 
 
 def test_populate_outputs_raises_on_missing_terraform(tmp_path, monkeypatch):
