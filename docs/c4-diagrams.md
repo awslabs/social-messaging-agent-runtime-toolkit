@@ -174,6 +174,7 @@ graph TB
         rr["rich-messages/<br/>tool.py + skill.md"]
         rv["voice-reply/<br/>tool.py + skill.md"]
         ri["generate-image/<br/>tool.py + skill.md"]
+        rf["feedback/<br/>tool.py + skill.md"]
     end
 
     subgraph L3["Blueprints (opinionated starting points)"]
@@ -193,6 +194,7 @@ graph TB
     rr -.->|"copied on demand"| addcli
     rv -.->|"copied on demand"| addcli
     ri -.->|"copied on demand"| addcli
+    rf -.->|"copied on demand"| addcli
 
     initcli --> project
     addcli -.->|"adds tool.py + skill.md"| project
@@ -209,6 +211,7 @@ graph TB
     style rr fill:#22C55E,color:#fff,stroke:#16A34A
     style rv fill:#22C55E,color:#fff,stroke:#16A34A
     style ri fill:#22C55E,color:#fff,stroke:#16A34A
+    style rf fill:#22C55E,color:#fff,stroke:#16A34A
     style bp1 fill:#F97316,color:#fff,stroke:#EA580C
     style bp2 fill:#F97316,color:#fff,stroke:#EA580C
     style bp3 fill:#F97316,color:#fff,stroke:#EA580C

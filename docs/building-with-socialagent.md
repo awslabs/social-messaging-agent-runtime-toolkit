@@ -213,7 +213,7 @@ Full reference: [`docs/configuration.md`](configuration.md).
 append it to the `socialagent_tools` list assembled in `src/tools/__init__.py`.
 Tools receive `tool_context.invocation_state["phone"]` to scope any per-user behavior (state lookups, notify targets, and `scheduler` calls, which act only on that phone's schedules).
 
-**Recipes** (`rich-messages`, `voice-reply`, `generate-image`) are drop-in
+**Recipes** (`rich-messages`, `voice-reply`, `generate-image`, `feedback`) are drop-in
 tool implementations you explicitly copy in:
 ```bash
 socialagent recipe add voice-reply

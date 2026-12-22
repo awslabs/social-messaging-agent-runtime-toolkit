@@ -31,7 +31,7 @@ from socialagent.cli.recipe_cmd import (
 )
 
 # Recipes that exist in the real repo recipes/ directory after relocation.
-_REAL_RECIPES = ("rich-messages", "voice-reply", "generate-image")
+_REAL_RECIPES = ("rich-messages", "voice-reply", "generate-image", "feedback")
 
 
 @pytest.fixture
