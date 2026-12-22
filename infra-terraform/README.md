@@ -228,7 +228,7 @@ Destroys all resources including AgentCore Runtime, Memory, ECR repository, and 
 | `secrets/` | `main.tf` | Secrets Manager entries |
 | `guardrails/` | `main.tf` | Bedrock Guardrails |
 | `observability/` | `main.tf` | X-Ray Transaction Search, agent runtime alarms and dashboard |
-| `monitoring/` | `main.tf` | Log groups' data protection (the Lambdas' and the agent runtime's), the agent runtime's log group retention, alarm topic, Lambda alarms, dashboard |
+| `monitoring/` | `main.tf` | Log groups' data protection (the Lambdas' and the agent runtime's), the agent runtime's log group retention, alarm topic, Lambda and DLQ alarms, dashboard |
 | `security-logging/` | `main.tf` | CloudTrail + Bedrock logging |
 | `templates/` | `main.tf` | WhatsApp template sync via CodeBuild |
 | `sns-testing/` | `main.tf` | Dev/test notification topic |

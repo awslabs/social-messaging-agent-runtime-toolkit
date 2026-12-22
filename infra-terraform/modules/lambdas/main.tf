@@ -263,6 +263,10 @@ variable "log_level" {
 locals {
   prefix = "${var.environment}-${var.project_name}"
 
+  # Keep failed payloads for one day of investigation. The webhook DLQ
+  # contains the full SNS event, including the sender's phone and message.
+  dlq_retention_seconds = 86400
+
   # The function names, known at plan: the log groups below are created from
   # them before the functions, and each role in modules/iam may write only to
   # its own functions' groups.
@@ -332,26 +336,26 @@ resource "aws_cloudwatch_log_group" "lambda_logs" {
 
 resource "aws_sqs_queue" "webhook_dlq" {
   name                      = "${local.prefix}-webhook-dlq"
-  message_retention_seconds = 1209600 # 14 days
-  sqs_managed_sse_enabled   = true    # SSE-SQS: encrypt failed payloads (may contain PII)
+  message_retention_seconds = local.dlq_retention_seconds
+  sqs_managed_sse_enabled   = true
 }
 
 resource "aws_sqs_queue" "notification_dlq" {
   name                      = "${local.prefix}-notification-dlq"
-  message_retention_seconds = 1209600
+  message_retention_seconds = local.dlq_retention_seconds
   sqs_managed_sse_enabled   = true
 }
 
 resource "aws_sqs_queue" "event_dlq" {
   name                      = "${local.prefix}-event-dlq"
-  message_retention_seconds = 1209600
+  message_retention_seconds = local.dlq_retention_seconds
   sqs_managed_sse_enabled   = true
 }
 
 resource "aws_sqs_queue" "scheduler_dlq" {
   count                     = var.enable_scheduler_lambda ? 1 : 0
   name                      = "${local.prefix}-scheduler-dlq"
-  message_retention_seconds = 1209600
+  message_retention_seconds = local.dlq_retention_seconds
   sqs_managed_sse_enabled   = true
 }
 
@@ -436,7 +440,7 @@ resource "aws_lambda_function_event_invoke_config" "webhook" {
 resource "aws_sqs_queue" "message_buffer_dlq" {
   count                     = var.message_buffering_enabled ? 1 : 0
   name                      = "${local.prefix}-message-buffer-dlq"
-  message_retention_seconds = 1209600 # 14 days
+  message_retention_seconds = local.dlq_retention_seconds
   sqs_managed_sse_enabled   = true
 }
 
@@ -672,6 +676,18 @@ output "event_function_name" {
 # these, so they wait for the groups.
 output "log_group_names" {
   value = { for function_name, group in aws_cloudwatch_log_group.lambda_logs : function_name => group.name }
+}
+
+output "dlq_names" {
+  value = concat(
+    [
+      aws_sqs_queue.webhook_dlq.name,
+      aws_sqs_queue.notification_dlq.name,
+      aws_sqs_queue.event_dlq.name,
+    ],
+    aws_sqs_queue.scheduler_dlq[*].name,
+    aws_sqs_queue.message_buffer_dlq[*].name,
+  )
 }
 
 output "all_function_names" {

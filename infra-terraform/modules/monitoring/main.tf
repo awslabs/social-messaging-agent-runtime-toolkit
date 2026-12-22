@@ -3,11 +3,12 @@
 
 # The stack's log groups' data protection, the Lambdas' and the agent
 # runtime's, the runtime group's retention, and Lambda-level monitoring: error
-# alarms, duration alarms, dashboard
+# alarms, duration alarms, DLQ alarms, dashboard
 
 variable "project_name" { type = string }
 variable "environment" { type = string }
 variable "lambda_function_names" { type = list(string) }
+variable "dlq_names" { type = set(string) }
 variable "lambda_log_group_names" {
   description = "Log group name by Lambda function name (module.lambdas' log_group_names). The data protection policies attach to these groups."
   type        = map(string)
@@ -216,6 +217,23 @@ resource "aws_cloudwatch_metric_alarm" "lambda_errors" {
   alarm_description   = "Lambda error rate exceeded threshold"
   alarm_actions       = [aws_sns_topic.alarms.arn]
   dimensions          = { FunctionName = each.value }
+}
+
+# SQS stops publishing metrics for inactive queues.
+resource "aws_cloudwatch_metric_alarm" "dlq_visible" {
+  for_each            = var.dlq_names
+  alarm_name          = "${each.value}-visible"
+  comparison_operator = "GreaterThanThreshold"
+  evaluation_periods  = 1
+  metric_name         = "ApproximateNumberOfMessagesVisible"
+  namespace           = "AWS/SQS"
+  period              = 60
+  statistic           = "Maximum"
+  threshold           = 0
+  treat_missing_data  = "notBreaching"
+  alarm_description   = "At least one failed message is visible in ${each.value}."
+  alarm_actions       = [aws_sns_topic.alarms.arn]
+  dimensions          = { QueueName = each.value }
 }
 
 # Webhook P95 duration alarm

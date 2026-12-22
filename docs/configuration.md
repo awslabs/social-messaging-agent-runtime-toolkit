@@ -257,6 +257,8 @@ If a stack was deployed from a hand-written `infra-terraform/envs/<workspace>.tf
 
 #### Checking the alarms after a deploy
 
+Each dead-letter queue (DLQ) has an alarm named `<queue-name>-visible`. Check that its `QueueName` dimension matches the queue, including the scheduler and message buffer DLQs when enabled. A one-minute maximum of `ApproximateNumberOfMessagesVisible` above zero puts the alarm in `ALARM`. CloudWatch notifies the stack's SNS topic on that transition. Additional failures while the alarm stays in `ALARM` do not send another notification. The queues retain failed messages for 24 hours.
+
 The agent error-rate and throttling alarms, `<environment>-<project>-high-error-rate` and `<environment>-<project>-throttling`, count the `Errors` and `Throttles` metrics AgentCore Runtime publishes in the `AWS/Bedrock-AgentCore` namespace, and CloudWatch matches an alarm to a metric only by its exact dimension set: here `Resource` (the runtime's ARN), `Operation` (`InvokeAgentRuntime`) and `Name` (`<runtime name>::DEFAULT`). An alarm in `OK` proves nothing about that set. Both alarms treat missing data as not breaching, so an alarm whose dimensions match no metric goes to `OK` too, and stays there whatever the runtime does.
 
 To check the set, send the bot one message, wait a few minutes, and ask CloudWatch for the runtime's `Invocations` with the dimensions the alarm uses:
