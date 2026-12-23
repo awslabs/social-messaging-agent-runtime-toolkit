@@ -58,6 +58,12 @@ global_settings:
     - rule_id: B310
       path: "tests/test_cli_packaging.py"
       reason: "[TEST FIXTURE] urlopen polls a scaffolded agent's health check at the fixed localhost URL http://127.0.0.1:8080/ping, not user input"
+    - rule_id: B310
+      path: "src/socialagent/cli/_infra.py"
+      reason: "[FALSE POSITIVE] _fetch opens only PyPI's JSON API URL for smart-socialagent and the wheel URL that record names, after checking it is https on files.pythonhosted.org; no user-supplied URL"
+    - rule_id: B108
+      path: "tests/test_cli_infra.py"
+      reason: "[TEST FIXTURE] /tmp/w is a literal path inside a sample direct_url.json record; nothing is written to or read from it"
     - rule_id: B102
       path: "tests/test_blueprint_scheduler_tools.py"
       reason: "[TEST FIXTURE] exec runs one function read from the repo's own blueprints/appointment-scheduler/agent.py, which cannot be imported because it starts the server at module level; no external input"

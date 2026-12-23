@@ -3406,6 +3406,164 @@ def test_build_archives_ship_the_readme():
 
 
 # =============================================================================
+# Package mode: wheels only, from keys the build roles already read
+# =============================================================================
+
+
+def _named_heredoc(tf: str, name: str) -> str:
+    """The ``name = <<-MARKER`` heredoc in *tf*, dedented, whatever its marker."""
+    match = re.search(rf"^\s*{name}\s*=\s*<<-(\w+)\n(.*?)\n\s*\1$", tf, re.M | re.S)
+    assert match, f"no `{name} = <<-...` heredoc"
+    return textwrap.dedent(match.group(2))
+
+
+_PACKAGE_BUILDSPECS = {
+    "packaging.tf": "layer_package_buildspec",
+    "modules/templates/main.tf": "package_buildspec",
+}
+
+
+@pytest.mark.parametrize("path", sorted(_PACKAGE_BUILDSPECS))
+def test_package_mode_installs_the_sdk_from_wheels_only(path):
+    """Package mode installs only the SDK wheel the CLI checked and uploaded.
+
+    A spec names a version, not a file, so the build refuses before any
+    install when no wheel was uploaded, and installs only that wheel. Its
+    dependencies come from the package index, and ``--only-binary=:all:``
+    keeps pip from building any source distribution, which would run that
+    package's build code in CodeBuild with the build role's credentials. No
+    install is from a source tree, which package mode does not have.
+    """
+    tf = _code((INFRA / path).read_text())
+    spec = yaml.safe_load(_named_heredoc(tf, _PACKAGE_BUILDSPECS[path]))
+    commands = [c for p in spec["phases"].values() for c in p.get("commands", [])]
+    # A plain scalar ending in ":all:" parses as a mapping, which CodeBuild rejects.
+    assert all(isinstance(c, str) for c in commands), commands
+    installs = [c for c in commands if re.search(r"\bpip\b.*\binstall\b", c)]
+    assert installs, f"{path}: the package-mode buildspec installs nothing"
+    for command in installs:
+        assert "--only-binary=:all:" in shlex.split(command), command
+        assert '"$SDK_WHEEL"' in command, command
+        assert "install ." not in command, command
+    # The refusal comes first, and nothing in the build names the spec.
+    first = commands.index(installs[0])
+    refusals = [
+        i
+        for i, c in enumerate(commands)
+        if c.startswith('if [ -z "$SDK_WHEEL_KEY" ]')
+        and c.rstrip().endswith("exit 1; fi")
+    ]
+    assert refusals and refusals[0] < first, commands
+    assert not any("SDK_SPEC" in c or "sdk_package_spec" in c for c in commands), (
+        commands
+    )
+
+
+@pytest.mark.parametrize(
+    ("path", "build", "wheel"),
+    [
+        ("packaging.tf", "build_layer", "aws_s3_object.layer_sdk_wheel"),
+        (
+            "modules/templates/main.tf",
+            "trigger_template_sync",
+            "aws_s3_object.sdk_wheel",
+        ),
+    ],
+)
+def test_package_mode_build_waits_for_the_uploaded_wheel(path, build, wheel):
+    """The build starts only after the wheel it copies is uploaded.
+
+    The build reads the wheel's key from a string local, not from the object,
+    so nothing but ``depends_on`` orders the upload first. Without it the
+    build can start before the object exists, and ``aws s3 cp`` fails.
+    """
+    tf = _code((INFRA / path).read_text())
+    # From the resource's header to the next top-level block: its shell
+    # heredoc defeats the brace matching of _resources.
+    start = tf.index(f'resource "null_resource" "{build}"')
+    end = re.compile(r"^(resource|data|output|module|locals)\b", re.MULTILINE)
+    following = end.search(tf, start + 1)
+    block = tf[start : following.start() if following else len(tf)]
+    match = re.search(r"^\s*depends_on\s*=\s*\[([^\]]*)\]", block, re.MULTILINE)
+    assert match, f"{path}: {build} has no depends_on"
+    assert wheel in [d.strip() for d in match.group(1).split(",")], (path, build)
+
+
+def test_package_mode_keeps_the_agent_runtime_out_of_the_layer():
+    tf = _code((INFRA / "packaging.tf").read_text())
+    spec = yaml.safe_load(_named_heredoc(tf, "layer_package_buildspec"))
+    commands = spec["phases"]["build"]["commands"]
+    install = next(i for i, c in enumerate(commands) if "pip install" in c)
+    assert "rm -rf /tmp/layer/python/socialagent_runtime" in commands[install + 1 :]
+
+
+def test_package_mode_keeps_the_cli_assets_out_of_the_layer():
+    """The wheel ships the CLI's data; no Lambda reads it, so the layer drops it.
+
+    ``socialagent/cli/_assets`` holds the blueprints, recipes, the runtime copy
+    and the stack's Terraform, which only ``init`` and ``deploy`` use.
+    """
+    tf = _code((INFRA / "packaging.tf").read_text())
+    spec = yaml.safe_load(_named_heredoc(tf, "layer_package_buildspec"))
+    commands = spec["phases"]["build"]["commands"]
+    install = next(i for i, c in enumerate(commands) if "pip install" in c)
+    assert "rm -rf /tmp/layer/python/socialagent/cli/_assets" in commands[install + 1 :]
+    # Nothing outside the CLI reads them, which is what makes dropping them safe.
+    for path in (REPO_ROOT / "src" / "socialagent").rglob("*.py"):
+        if "cli" in path.relative_to(REPO_ROOT / "src" / "socialagent").parts[:1]:
+            continue
+        text = path.read_text()
+        assert "_assets" not in text and "socialagent.cli" not in text, path
+
+
+def test_package_mode_adds_no_grant_to_the_build_roles():
+    """A wheel is uploaded under the prefix each build role already reads.
+
+    tftest/sdk_package_mode.tftest.hcl evaluates the keys; this pins the other
+    half, that the grants they fall under are the ones that were there.
+    """
+    packaging = _code((INFRA / "packaging.tf").read_text())
+    assert re.search(
+        r'^\s*layer_build_prefix\s*=\s*local\.use_shared_artifacts_bucket \? "\$\{local\.artifacts_key_prefix\}/layer-build/" : ""$',
+        packaging,
+        re.M,
+    )
+    assert re.search(
+        r'^\s*layer_sdk_wheel_object\s*=\s*"\$\{local\.layer_build_prefix\}sdk-wheel-',
+        packaging,
+        re.M,
+    )
+    layer_policy = _block(packaging, 'resource "aws_iam_role_policy" "layer_build"')
+    assert re.findall(r'Sid\s*=\s*"(\w+)"', layer_policy) == [
+        "CloudWatchLogs",
+        "S3ReadWrite",
+        "S3Bucket",
+    ]
+    assert (
+        'Resource = "arn:aws:s3:::${local.effective_layer_build_bucket}${local.use_shared_artifacts_bucket ? "/${local.artifacts_key_prefix}/layer-build" : ""}/*"'
+        in layer_policy
+    )
+
+    templates = _code((INFRA / "modules" / "templates" / "main.tf").read_text())
+    assert re.search(
+        r'^\s*sdk_wheel_object\s*=\s*"\$\{local\.template_source_key_prefix\}sdk-wheel-',
+        templates,
+        re.M,
+    )
+    sync_policy = _block(templates, 'resource "aws_iam_role_policy" "template_sync"')
+    assert re.findall(r'Sid\s*=\s*"(\w+)"', sync_policy) == [
+        "S3Source",
+        "CloudWatchLogs",
+        "EUMTemplateManage",
+        "EUMPhoneNumberLookup",
+    ]
+    assert (
+        'Resource = "arn:aws:s3:::${local.effective_template_source_bucket}${local.use_shared_artifacts ? "/${local.template_source_key_prefix}*" : "/*"}"'
+        in sync_policy
+    )
+
+
+# =============================================================================
 # The zip-mode agent build fails on a failed install and builds for the runtime
 # =============================================================================
 

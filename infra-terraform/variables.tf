@@ -573,6 +573,45 @@ variable "stack_blueprint" {
 }
 
 # =============================================================================
+# SDK Source (package mode)
+# =============================================================================
+# Package mode (packaging.tf): the Lambda layer and the template sync install
+# the SDK from a package instead of a checkout's source. It is the only mode
+# when there is no SMART checkout above this root, where socialagent deploy
+# sets sdk_wheel_path to the CLI's own checked wheel, and destroy and config
+# tfvars set sdk_package_spec; in a checkout, setting either variable selects
+# it.
+
+variable "sdk_package_spec" {
+  description = "The published SDK release, pinned to one version, e.g. \"smart-socialagent==2026.10.0\". It lets a stack with no SMART checkout above this root plan a destroy without a wheel, as socialagent destroy does; any other plan from it alone is refused, because a build needs sdk_wheel_path and CodeBuild never installs the SDK from the package index. Required when there is no SMART checkout above this root, unless sdk_wheel_path is set; in a checkout, setting it selects package mode."
+  type        = string
+  default     = ""
+
+  validation {
+    # An exact pin: a range, a wildcard, extras or a URL would let the layer
+    # change between two builds of the same configuration.
+    # Only the toolkit's own distribution: the layer must not install a
+    # look-alike name.
+    condition     = var.sdk_package_spec == "" || can(regex("^smart-socialagent==[0-9][0-9A-Za-z.!+_-]*$", var.sdk_package_spec))
+    error_message = "Must be smart-socialagent==<exact version>, e.g. \"smart-socialagent==2026.11.0\": no other distribution, ranges, wildcards, extras or URLs."
+  }
+}
+
+variable "sdk_wheel_path" {
+  description = "The SDK wheel CodeBuild installs in package mode: the published wheel of the CLI's version, which socialagent deploy downloads and checks, or a local build passed with --sdk-wheel. Uploaded to the stack's layer-build and template-sync artifacts under a key carrying its MD5. Its dependencies come from the package index, wheels only. Takes precedence over sdk_package_spec."
+  type        = string
+  default     = ""
+
+  validation {
+    # A conditional, not `||`: Terraform before 1.12 evaluates both sides of
+    # `||`, and fileexists("") fails on "." being a directory. try() covers a
+    # path that names a directory.
+    condition     = var.sdk_wheel_path == "" ? true : (can(regex("^smart_socialagent-[A-Za-z0-9_.+-]+\\.whl$", basename(var.sdk_wheel_path))) && try(fileexists(var.sdk_wheel_path), false))
+    error_message = "Must be the path of an existing smart-socialagent wheel (smart_socialagent-<version>-...whl) whose name holds only letters, digits and . _ + -."
+  }
+}
+
+# =============================================================================
 # Error Messages
 # =============================================================================
 
