@@ -35,6 +35,8 @@ from socialagent.providers.utils import (
     interactive_reply_prompt,
     reaction_prompt,
 )
+from socialagent.state.table import SocialAgentState
+from socialagent.state.window import record_inbound_window
 from socialagent.types import InboundMessage, MessageType, OutboundMessage, StatusUpdate
 from socialagent.utils.phone import (
     actor_id_for_phone,
@@ -245,15 +247,11 @@ def _is_retryable(exc: Exception) -> bool:
     )
 
 
-def _extract_incoming_phone_id(event: dict) -> str:
-    """Extract the Meta ``phone_number_id`` from an SNS-wrapped webhook event.
-
-    Returns the phone id string, or ``""`` if it cannot be located (malformed
-    event, non-WhatsApp payload, or unexpected shape). Never raises.
-    """
+def _extract_meta_phone_id(body: object) -> str:
+    """Extract Meta ``metadata.phone_number_id`` from a decoded EUM/Meta body."""
     try:
-        sns_msg = event.get("Records", [{}])[0].get("Sns", {}).get("Message", "{}")
-        body = json.loads(sns_msg) if isinstance(sns_msg, str) else sns_msg
+        if not isinstance(body, dict):
+            return ""
         entry = body.get("whatsAppWebhookEntry", body)
         if isinstance(entry, str):
             entry = json.loads(entry)
@@ -264,12 +262,37 @@ def _extract_incoming_phone_id(event: dict) -> str:
             lambda e: e["changes"][0]["value"]["metadata"]["phone_number_id"],
         ):
             try:
-                return str(value_path(entry))
+                phone_id = value_path(entry)
             except (KeyError, IndexError, TypeError):
                 continue
+            if phone_id is not None and not isinstance(phone_id, (bool, dict, list)):
+                normalized = str(phone_id).strip()
+                if normalized:
+                    return normalized
     except (json.JSONDecodeError, AttributeError, TypeError):
         pass
     return ""
+
+
+def _extract_incoming_phone_id(event: dict) -> str:
+    """Extract the Meta ``phone_number_id`` from an SNS-wrapped webhook event.
+
+    Returns the phone id string, or ``""`` if it cannot be located (malformed
+    event, non-WhatsApp payload, or unexpected shape). Never raises.
+    """
+    try:
+        sns_msg = event.get("Records", [{}])[0].get("Sns", {}).get("Message", "{}")
+        body = json.loads(sns_msg) if isinstance(sns_msg, str) else sns_msg
+        return _extract_meta_phone_id(body)
+    except (json.JSONDecodeError, AttributeError, TypeError):
+        return ""
+
+
+def _event_phone_number_id(event: dict) -> str:
+    """Extract Meta ``phone_number_id`` from either an SNS or direct webhook event."""
+    if "Records" in event:
+        return _extract_incoming_phone_id(event)
+    return _extract_meta_phone_id(event)
 
 
 def _s3_media_link(rich_msg: dict) -> str:
@@ -623,6 +646,7 @@ def make_webhook_handler(
     after_invoke: Callable | None = None,
     on_media: Callable | None = None,
     on_status: Callable | None = None,
+    state: SocialAgentState | None = None,
 ) -> Callable:
     """Return a Lambda-compatible async handler for inbound WhatsApp messages.
 
@@ -633,6 +657,7 @@ def make_webhook_handler(
         after_invoke: Optional async hook ``(message, response) -> str | OutboundMessage``.
         on_media: Optional async hook ``(message) -> str`` for custom media-to-text conversion.
         on_status: Optional async hook ``(status: StatusUpdate) -> None`` for delivery/read receipts.
+        state: Optional shared state store used to record each user's 24-hour inbound window.
     """
     buffer = MessageBuffer(config)
 
@@ -690,6 +715,17 @@ def make_webhook_handler(
             return {"statusCode": 200, "body": "ok"}
 
         message = parsed
+
+        # Record the 24-hour customer-service window on real inbound messages
+        # before rate-limit returns, using Meta's timestamp so retries/SQS flushes
+        # cannot extend it. Reactions are skipped until Meta confirmation rules clarify.
+        if state is not None and message.type != MessageType.REACTION:
+            await record_inbound_window(
+                state,
+                message.sender,
+                message.timestamp.timestamp(),
+                phone_number_id=_event_phone_number_id(event),
+            )
 
         # A reaction taken back arrives with no emoji and asks for nothing; a
         # turn would have the bot answer it unasked. Only a new one is answered.

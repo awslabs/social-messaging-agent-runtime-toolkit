@@ -63,7 +63,7 @@ WhatsApp only allows initiating a conversation with a **template**. Text and ric
 | `send_text` | ⚠️ Only within active window |
 | `send_message` | ⚠️ Only within active window |
 
-**Best practice:** always use `send_template` for a message the user did not just ask for, such as a handler's notification.
+**Best practice:** always use `send_template` for a message the user did not just ask for, such as a handler's notification, unless an event or scheduler handler first checks `await ctx.in_window(phone)`.
 
 ### The four methods
 
@@ -165,7 +165,19 @@ async def handle_reminder(data: dict, ctx: EventContext) -> None:
 
 ### The 24-hour window
 
-Same rules apply — use `send_template` for any phone that may not have an active window. Scheduler reminders and event notifications usually reach a user who has not written in the last 24 hours, so templates are the correct choice.
+Event and scheduler handlers can check `await ctx.in_window(phone)` when choosing between free-form text and a template (it requires `features.state_table: true`; otherwise it always returns `False`):
+
+```python
+@app.on_event("order_shipped")
+async def on_order_shipped(data: dict, ctx: EventContext) -> None:
+    phone = data["phone"]
+    if await ctx.in_window(phone):
+        await ctx.send_text(phone, f"Your order {data['order_id']} has shipped.")
+    else:
+        await ctx.send_template(phone, "order_shipped", params=[data["order_id"]])
+```
+
+`ctx.in_window` checks the last non-reaction inbound message timestamp recorded by the webhook with a five-minute safety margin and verifies the configured Meta `phone_number_id`, returning `False` whenever no fresh record is available so callers safely fall back to `send_template`. Treat it as a best guess — Meta remains the source of truth for the window, so use `@app.on_status` to handle a send accepted by AWS that later fails delivery (for example with `status.status == "failed"`).
 
 ---
 

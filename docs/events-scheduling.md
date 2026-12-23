@@ -92,6 +92,12 @@ await ctx.state.delete(phone, "todo")
 # Write arbitrary events to memory
 await ctx.write_to_memory(phone, "Order confirmed: ORD-001")
 
+# 24-hour customer-service window (best-effort; requires features.state_table: true)
+if await ctx.in_window(phone):
+    await ctx.send_text(phone, "Update within 24h")
+else:
+    await ctx.send_template(phone, "welcome", params=["Alice"])
+
 # Seconds before the Lambda times out: None outside Lambda, under `socialagent dev` too
 from socialagent.handlers.runtime_call import seconds_left
 left = seconds_left(ctx.lambda_context)
