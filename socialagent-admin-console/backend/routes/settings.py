@@ -65,7 +65,10 @@ def handle_get_settings(_params, _body):
             "deploymentFailureAlerts": item.get("deploymentFailureAlerts", True),
         })
     except Exception:
-        return _json(200, {"awsProfile": "default", "defaultRegion": "us-east-1", "slackWebhookUrl": "", "notificationEmail": "", "degradationAlerts": True, "deploymentFailureAlerts": True})
+        # Not defaults: the page would look normal, and saving that form
+        # replaces the stored item with defaults, losing every saved setting.
+        # Defaults are only for "no item saved yet", the success path above.
+        return _error(500, "Could not load settings")
 
 
 def handle_send_message(params, body):
@@ -194,9 +197,13 @@ def handle_update_settings(_params, body):
     try:
         settings_table.put_item(Item=item, **condition)
     except ClientError as e:
-        if e.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+        code = e.response.get("Error", {}).get("Code")
+        if code == "ConditionalCheckFailedException":
             return _json(409, {"error": "Settings changed, reload the page and save again"})
-        return _error(400, "Could not save settings")
+        if code == "ValidationException":
+            return _error(400, "Could not save settings")
+        # Throttling, a missing permission, ...: not the admin's input.
+        return _error(500, "Could not save settings")
     except Exception:
         # DynamoDB rejects floats, among others. Unhandled, API Gateway would
         # return a bodyless 502.
