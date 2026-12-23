@@ -74,6 +74,7 @@ Recipe `tool.py` files run agent-side and may import only from `socialagent_runt
 ├── packages/
 │   └── socialagent-runtime/              # Agent Runtime Package (vendored into projects by socialagent init)
 ├── recipes/                     # Reusable tool.py + skill.md bundles (copied in by socialagent recipe add)
+│   ├── product-cards/
 │   ├── rich-messages/
 │   ├── voice-reply/
 │   └── generate-image/
@@ -154,7 +155,7 @@ Event Lambda ← API Gateway (external events)
 
 Tools and skills live as **recipes** under the top-level `recipes/<name>/` directory. Each recipe ships a `tool.py` (plain Python that imports only from `socialagent_runtime` + stdlib), an optional `skill.md`, plus `README.md` and `AGENTS.md` wiring guides.
 
-**Current recipes (3):** `rich-messages`, `voice-reply`, `generate-image`
+The four recipes are `rich-messages`, `voice-reply`, `generate-image` and `product-cards`.
 
 There is **no auto-discovery, no manifest, and no runtime include/exclude filtering**. You add a recipe explicitly:
 
@@ -163,7 +164,7 @@ socialagent recipe add rich-messages   # copies tool.py + skill.md into the proj
 socialagent recipe list                # lists recipes with one-line descriptions
 ```
 
-`socialagent recipe add` copies files into the enclosing project — the nearest directory, from cwd upward (stopping at a git root), that contains a `socialagent.<env>.yaml` or `agent.py`; with none it uses cwd. `config`, `templates sync` and `dev` resolve the project the same way (`src/socialagent/cli/_project.py`). It never overwrites an existing file (prints `! <dest> (skipped — already exists)`), and never writes any manifest. The `personal-assistant` blueprint ships with the three recipes already pre-wired into `src/tools/` and `src/skills/`.
+`socialagent recipe add` copies files into the enclosing project — the nearest directory, from cwd upward (stopping at a git root), that contains a `socialagent.<env>.yaml` or `agent.py`; with none it uses cwd. `config`, `templates sync` and `dev` resolve the project the same way (`src/socialagent/cli/_project.py`). It never overwrites an existing file (prints `! <dest> (skipped — already exists)`), and never writes any manifest. The `personal-assistant` blueprint ships with `rich-messages`, `voice-reply` and `generate-image` already pre-wired into `src/tools/` and `src/skills/`.
 
 **Strands `@tool` wrappers** live in `projects/*/src/tools/` — project-owned, not shared.
 
@@ -307,6 +308,7 @@ Templates defined in `templates.yaml`, synced via `socialagent templates sync`. 
 | `blueprints/personal-assistant/src/tools/` | Strands `@tool` wrappers (project-owned, copied into your project) |
 | `blueprints/personal-assistant/src/skills.py` | Skill loader with frontmatter + operations |
 | `blueprints/personal-assistant/handlers/scheduler.py` | Scheduler handlers (reminder, invoke_agent) |
+| `recipes/product-cards/tool.py` | Queue cards from mapped product records with a text fallback for missing images |
 | `recipes/rich-messages/tool.py` | Rich message builder (WhatsApp interactive types, framework agnostic) |
 | `packages/socialagent-runtime/notify.py` | Send messages + `upload_media` via notification Lambda (dev-mode stubbed) |
 | `packages/socialagent-runtime/attachments.py` | `build_prompt(payload, accepts)`: the original image/document as Converse blocks, or the text prompt |

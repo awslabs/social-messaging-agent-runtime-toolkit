@@ -1,0 +1,8 @@
+{
+  "id": "sku",
+  "title": "name",
+  "price": "amount",
+  "currency": "currency_code",
+  "image_url": "image_key",
+  "url": "product_url"
+}

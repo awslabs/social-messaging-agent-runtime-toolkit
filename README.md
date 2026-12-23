@@ -83,7 +83,7 @@ The `socialagent` CLI gets you building immediately:
 
 - **`socialagent init [--blueprint]`** — scaffold a project, optionally from a **blueprint**: ready-made, adaptable solutions (`minimal`, `personal-assistant`, `appointment-scheduler`)
 - **`socialagent dev`** — run the full message loop **locally, end-to-end** — no deployed stack, no ngrok, no WhatsApp account needed (your agent's own model calls still use your AWS credentials)
-- **`socialagent recipe add`** — drop in capabilities on demand (**recipes**): reply with buttons and lists (`rich-messages`), voice replies (`voice-reply`), image generation (`generate-image`)
+- **`socialagent recipe add`** — drop in capabilities on demand (**recipes**): reply with buttons and lists (`rich-messages`), voice replies (`voice-reply`), image generation (`generate-image`) and [product cards](recipes/product-cards/) (`product-cards`)
 
 ### 🚀 Infrastructure as Code — one command, in your account
 

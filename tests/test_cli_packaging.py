@@ -54,6 +54,7 @@ _BOOT_TIMEOUT_S = 120
 _EXPECTED_ASSETS = [
     ("socialagent/cli/_assets/blueprints", "minimal/agent.py"),
     ("socialagent/cli/_assets/recipes", "rich-messages/tool.py"),
+    ("socialagent/cli/_assets/recipes", "product-cards/fields.json"),
     ("socialagent/cli/_assets/socialagent-runtime", "notify.py"),
 ]
 
