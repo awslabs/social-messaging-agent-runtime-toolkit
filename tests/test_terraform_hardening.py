@@ -3232,6 +3232,54 @@ def test_runtime_custom_identifiers_are_ones_cloudwatch_logs_accepts():
         re.compile(regex)
 
 
+def test_dlqs_keep_failed_messages_for_one_day():
+    """The webhook DLQ holds the full inbound event, including the sender's phone."""
+    lambdas = _code((INFRA / "modules" / "lambdas" / "main.tf").read_text())
+    queues = _resources(lambdas, "aws_sqs_queue")
+    assert _assigned(_block(lambdas, "locals {"), "dlq_retention_seconds") == "86400"
+    dlqs = {name for name in queues if name.endswith("_dlq")}
+    assert dlqs == {
+        "webhook_dlq",
+        "notification_dlq",
+        "event_dlq",
+        "scheduler_dlq",
+        "message_buffer_dlq",
+    }
+    for name in dlqs:
+        retention = _assigned(queues[name], "message_retention_seconds")
+        assert retention == "local.dlq_retention_seconds", name
+    assert _assigned(queues["message_buffer"], "message_retention_seconds") == "3600"
+
+
+def test_each_dlq_alarms_on_one_visible_message():
+    """Watch the queues that exist, including each optional DLQ only when enabled."""
+    lambdas = _code((INFRA / "modules" / "lambdas" / "main.tf").read_text())
+    queues = _resources(lambdas, "aws_sqs_queue")
+    names = _block(lambdas, 'output "dlq_names"')
+    assert set(re.findall(r"aws_sqs_queue\.(\w+)(?:\[\*\])?\.name", names)) == {
+        name for name in queues if name.endswith("_dlq")
+    }
+    for optional in ("scheduler_dlq", "message_buffer_dlq"):
+        assert f"aws_sqs_queue.{optional}[*].name" in names
+
+    call = _block(_code((INFRA / "main.tf").read_text()), 'module "monitoring"')
+    assert _assigned(call, "dlq_names") == "module.lambdas.dlq_names"
+    alarms = _resources(_code(MONITORING.read_text()), "aws_cloudwatch_metric_alarm")
+    alarm = alarms["dlq_visible"]
+    assert _assigned(alarm, "for_each") == "var.dlq_names"
+    assert _assigned(alarm, "alarm_name") == '"${each.value}-visible"'
+    assert _assigned(alarm, "namespace") == '"AWS/SQS"'
+    assert _assigned(alarm, "metric_name") == '"ApproximateNumberOfMessagesVisible"'
+    assert _hcl_map(alarm, "dimensions") == {"QueueName": "each.value"}
+    assert _assigned(alarm, "statistic") == '"Maximum"'
+    assert _assigned(alarm, "period") == "60"
+    assert _assigned(alarm, "evaluation_periods") == "1"
+    assert _assigned(alarm, "comparison_operator") == '"GreaterThanThreshold"'
+    assert _assigned(alarm, "threshold") == "0"
+    assert _assigned(alarm, "treat_missing_data") == '"notBreaching"'
+    assert _assigned(alarm, "alarm_actions") == "[aws_sns_topic.alarms.arn]"
+
+
 def test_no_alarm_watches_a_namespace_of_the_stacks_own():
     """Every alarm's namespace is an AWS one (``AWS/...``).
 

@@ -745,6 +745,7 @@ module "monitoring" {
   environment            = var.environment
   lambda_function_names  = module.lambdas.all_function_names
   lambda_log_group_names = module.lambdas.log_group_names
+  dlq_names              = module.lambdas.dlq_names
   webhook_function_name  = module.lambdas.webhook_function_name
   alarm_email            = var.alarm_email
   # Empty by default, which leaves the alarm topic unencrypted at rest so

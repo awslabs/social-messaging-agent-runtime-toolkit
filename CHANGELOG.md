@@ -6,6 +6,7 @@ All notable changes to SMART, the Social Messaging Agent Runtime Toolkit, are re
 
 ### Changed
 
+- Lambda dead-letter queues (DLQs) and the optional message buffer DLQ now retain failed messages for 24 hours instead of 14 days. Check the queues before upgrading, as SQS can expire older messages when the new limit takes effect. Each queue now alerts the stack's SNS alarm topic when a message becomes visible ([#113](https://github.com/awslabs/social-messaging-agent-runtime-toolkit/issues/113)).
 - A pull request into `main` needs a sign-off on its head commit from a maintainer who did not write it, the required `merge-gate` check, before it merges, unless every file it adds, changes, renames or deletes is Markdown under `docs/` other than the threat model and the data flows, the admin console's `README.md` or Markdown under its `docs/`, a file under `tests/`, or one of `README.md`, `CHANGELOG.md`, `CONTRIBUTING.md`, `ROADMAP.md`, `CONTRIBUTORS.md` and `CODE_OF_CONDUCT.md`. A new file or directory anywhere else is gated, and so is a path among those that is an `AGENTS.md`, `AGENT.md`, `CLAUDE.md` or `GEMINI.md`, has a name that starts with a dot or a dash, or has a character other than an ASCII letter, a digit, `.`, `_`, `-` and `/`. `main` and release branches also require the pull request to be up to date with its base, an approval of its most recent push, and a merge commit.
 
 ### Admin console
