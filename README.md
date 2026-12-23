@@ -72,7 +72,8 @@ async def invoke(payload, context=None):
         result = agent(payload["prompt"], invocation_state={"phone": payload.get("phone", "")})
     return SocialAgentResponse(result=str(result), outbound_messages=outbound)
 
-app.run()
+if __name__ == "__main__":
+    app.run()
 ```
 
 SMART never touches what your agent thinks or decides — it's the channel between WhatsApp and your code, nothing more.

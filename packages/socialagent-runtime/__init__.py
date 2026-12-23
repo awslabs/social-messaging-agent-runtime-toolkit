@@ -8,16 +8,18 @@ Vendored into agent projects by `socialagent init`. No Lambda handler code, no p
 
 from __future__ import annotations
 
+import importlib
 import json
 import math
 import logging
 import threading
-from typing import TypedDict
+from typing import TYPE_CHECKING, Any, TypedDict
 
-from bedrock_agentcore.memory import MemoryClient
-
+from . import messages
 from ._devfiles import dev_dir, private_dir
 from ._history import list_replay_safe
+from ._span_masking import install_span_masking, mask_failed_tool_result
+from .constants import DEV_MODE_VALUE, SOCIALAGENT_VERSION
 from .phone import (
     actor_id_for_phone,
     install_log_masking,
@@ -29,11 +31,6 @@ from .phone import (
 # An exception's text or traceback can quote a user's number; a record factory
 # masks it before any handler sees the record, whoever installs the handlers.
 install_log_masking()
-
-try:
-    from ._span_masking import install_span_masking, mask_failed_tool_result
-except ImportError:
-    from _span_masking import install_span_masking, mask_failed_tool_result  # type: ignore[no-redef]
 
 # The same text recorded on an OpenTelemetry span (ADOT exports every span);
 # masked on the SDK's Span before the span ends, whoever records it.
@@ -62,19 +59,52 @@ class SocialAgentResponse(TypedDict, total=False):
     outbound_messages: list[dict]
 
 
-try:
-    from . import attachments, messages
-    from .config import config as runtime_config
-    from .constants import SOCIALAGENT_VERSION, DEV_MODE_VALUE
+if TYPE_CHECKING:
+    from bedrock_agentcore.memory import MemoryClient
+
+    from . import attachments
+    from . import config as config
+    from . import notify as notify
+    from . import scheduler as scheduler
+    from . import state as state
     from .notify import outbound_context as socialagent_notify_context
     from .notify import record_turn
-except ImportError:
-    import attachments  # type: ignore[no-redef]
-    import messages  # type: ignore[no-redef]
-    from config import config as runtime_config  # type: ignore[no-redef]
-    from constants import SOCIALAGENT_VERSION, DEV_MODE_VALUE  # type: ignore[no-redef]
-    from notify import outbound_context as socialagent_notify_context  # type: ignore[no-redef]
-    from notify import record_turn  # type: ignore[no-redef]
+
+    # Not public: declared so type checkers see it; code reads it via _lazy().
+    from .config import config as runtime_config  # noqa: F401
+
+# Names that need boto3, bedrock-agentcore or the agent's configuration load on
+# first use, so importing the package (or ``messages``) needs none of them.
+_LAZY = {
+    "MemoryClient": ("bedrock_agentcore.memory", "MemoryClient"),
+    "attachments": (".attachments", None),
+    "config": (".config", None),
+    "runtime_config": (".config", "config"),
+    "notify": (".notify", None),
+    "scheduler": (".scheduler", None),
+    "state": (".state", None),
+    "socialagent_notify_context": (".notify", "outbound_context"),
+    "record_turn": (".notify", "record_turn"),
+}
+
+
+def _lazy(name: str) -> Any:
+    """Return ``name`` from the module, so a test that patches it reaches the caller."""
+    return globals()[name] if name in globals() else __getattr__(name)
+
+
+def __getattr__(name: str) -> object:
+    if name not in _LAZY:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    module_name, attr = _LAZY[name]
+    module = importlib.import_module(module_name, __name__)
+    value = module if attr is None else getattr(module, attr)
+    globals()[name] = value
+    return value
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals()) | set(_LAZY))
 
 
 def pin_sdk_loggers() -> None:
@@ -313,7 +343,7 @@ def _validate_payload(payload: dict) -> dict:
     if not socialagent:
         msg = "Payload missing 'socialagent' block. Is this agent being invoked through SMART?"
         raise ValueError(msg)
-    record_turn(payload)
+    _lazy("record_turn")(payload)
     version = socialagent.get("version")
     if version != SOCIALAGENT_VERSION:
         msg = (
@@ -336,7 +366,10 @@ def _validate_payload(payload: dict) -> dict:
             "The webhook builds these; a hand-built invocation must include them."
         )
     # Outside dev mode (config.is_dev_mode) the dev memory id is refused here.
-    if socialagent["memory_id"] == DEV_MODE_VALUE and not runtime_config.is_dev_mode:
+    if (
+        socialagent["memory_id"] == DEV_MODE_VALUE
+        and not _lazy("runtime_config").is_dev_mode
+    ):
         raise ValueError(
             f"Payload memory_id is {DEV_MODE_VALUE!r}, which only dev mode accepts "
             f"(NOTIFICATION_LAMBDA_ARN set to {DEV_MODE_VALUE!r}, as `socialagent dev` "
@@ -573,7 +606,10 @@ def create_session_manager(payload: dict):
     # fallback below is reachable in practice. If you call this without the
     # extra, the ImportError surfaces at the top rather than here.
     # _validate_payload also checks the dev memory id against is_dev_mode.
-    if runtime_config.is_dev_mode and socialagent["memory_id"] == DEV_MODE_VALUE:
+    if (
+        _lazy("runtime_config").is_dev_mode
+        and socialagent["memory_id"] == DEV_MODE_VALUE
+    ):
         try:
             from strands.session.file_session_manager import FileSessionManager  # noqa: PLC0415
 
@@ -680,9 +716,12 @@ def create_memory_client(payload: dict) -> _MemClient | _DevMemClient:
     """
     socialagent = _validate_payload(payload)
     # As in create_session_manager.
-    if runtime_config.is_dev_mode and socialagent["memory_id"] == DEV_MODE_VALUE:
+    if (
+        _lazy("runtime_config").is_dev_mode
+        and socialagent["memory_id"] == DEV_MODE_VALUE
+    ):
         return _DevMemClient(phone=payload.get("phone", ""))
-    client = MemoryClient(region_name=socialagent.get("region", "us-east-1"))
+    client = _lazy("MemoryClient")(region_name=socialagent.get("region", "us-east-1"))
     return _MemClient(
         client=client,
         memory_id=socialagent["memory_id"],

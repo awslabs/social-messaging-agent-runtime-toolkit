@@ -16,14 +16,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-# socialagent-runtime files are importable by filename (vendored package pattern)
 _AGENT_PATH = str(Path(__file__).parent.parent / "packages" / "socialagent-runtime")
-if _AGENT_PATH not in sys.path:
-    sys.path.insert(0, _AGENT_PATH)
 
-import state as state_mod  # noqa: E402
-import notify as notify_mod  # noqa: E402
-import scheduler as scheduler_mod  # noqa: E402
+from socialagent_runtime import state as state_mod  # noqa: E402
+from socialagent_runtime import notify as notify_mod  # noqa: E402
+from socialagent_runtime import scheduler as scheduler_mod  # noqa: E402
 
 # socialagent-runtime __init__ requires strands-agents; skip those tests if not installed
 try:

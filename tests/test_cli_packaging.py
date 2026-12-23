@@ -700,9 +700,10 @@ def test_scaffolded_project_boots(installed_cli: Path, tmp_path: Path, blueprint
     ``socialagent init`` green and fail on the user's first real run — the same shape as
     the wheel bug these tests exist for, one step later.
 
-    Boots rather than imports because every blueprint calls ``app.run()`` at
-    module level, so importing ``agent.py`` never returns. Readiness is the
-    ``/ping`` endpoint each Dockerfile health-checks.
+    Boots rather than imports because an import proves only the module-level
+    code: ``app.run()`` sits under ``if __name__ == "__main__":``, so importing
+    ``agent.py`` never starts the server. Readiness is the ``/ping`` endpoint
+    each Dockerfile health-checks.
     """
     # No port override exists, so these run one at a time. Under -p xdist they
     # would collide; skipping beats a confusing bind error.
