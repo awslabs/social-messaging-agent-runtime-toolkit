@@ -267,6 +267,7 @@ async def send_message(
     log_to_memory: bool = False,
     memory_text: str = "",
     immediate: bool = False,
+    receipt_id: str | None = None,
 ) -> None:
     """Send a rich message (interactive, image, etc.).
 
@@ -277,6 +278,9 @@ async def send_message(
     Args:
         phone: E.164 recipient phone number.
         message: WhatsApp message payload dict.
+        receipt_id: Optional fresh UUID hex for a queued card. After a successful
+            provider send, the webhook records its timestamp under the sender's
+            ``delivery#<receipt_id>`` key. Not a device read receipt.
         log_to_memory: Write memory_text to AgentCore Memory after delivery.
             Requires memory_text to be set — raises ValueError otherwise, even
             for a queued send. Only writes memory outside outbound_context();
@@ -318,6 +322,7 @@ async def send_message(
         q.append(
             {
                 "operation": "send_message",
+                **({"receipt_id": receipt_id} if receipt_id is not None else {}),
                 "phone": phone,
                 "message": message,
                 "memory_text": memory_text if log_to_memory else "",

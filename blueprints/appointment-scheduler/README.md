@@ -88,6 +88,8 @@ socialagent status           # outputs: runtime ARN, memory id, event API URL, .
 
 **Slot IDs** — slot selection uses stable `slot_id` values (e.g. `"mon_09"`) passed to `execute_action`, while the user only sees dates and times.
 
+**When a cancellation question is live**: Only the next agent turn can answer it, and only if the webhook recorded a successful provider send for that exact card before the turn began. This is not a device read receipt. A dropped card or an intervening turn means the user must confirm again. When upgrading an existing project, update the runtime and webhook together and merge the changes to `agent.py` and `src/tools/__init__.py`.
+
 ## Extending
 
 - **Catalog / domain data** — replace `src/catalog.py` with your own items, slots, and resolvers.

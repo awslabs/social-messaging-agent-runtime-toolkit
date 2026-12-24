@@ -220,6 +220,40 @@ def test_stream_callback_buffers_text_and_prints_only_tool_lines(monkeypatch):
 # ── queued messages go to the current user, like the webhook ──────────────────
 
 
+@pytest.mark.asyncio
+async def test_dev_records_only_the_card_that_rendered_options(monkeypatch):
+    import socialagent.cli.dev as dev
+    import socialagent_runtime.state as state
+
+    prompts = iter(["cancel", "/quit"])
+    monkeypatch.setattr(dev.Prompt, "ask", lambda *_: next(prompts))
+    monkeypatch.setattr(dev, "_load_handlers", lambda _: ({}, {}))
+    monkeypatch.setattr(dev, "_patch_strands", lambda _: None)
+    monkeypatch.setattr(dev, "_drain_inbox", lambda _: None)
+    writes = []
+
+    async def put(phone, key, value, ttl):
+        writes.append((phone, key, ttl))
+
+    monkeypatch.setattr(state, "put", put)
+    card = {
+        "type": "button",
+        "action": {"buttons": [{"reply": {"title": "Yes"}}]},
+    }
+    queued = [
+        {
+            "operation": "send_message",
+            "receipt_id": "a" * 32,
+            "message": {"payload": {"interactive": card}},
+        },
+        {"operation": "send_message", "receipt_id": "b" * 32, "message": {}},
+    ]
+    await dev._run_loop(
+        lambda *_: {"result": "", "outbound_messages": queued}, "+5215500000000", ""
+    )
+    assert writes == [("+5215500000000", "delivery#" + "a" * 32, 30)]
+
+
 def _recorded_render(monkeypatch, tmp_path, outbound, phone):
     """Run _render_outbound on an isolated dev inbox; return (output, inbox)."""
     from rich.console import Console

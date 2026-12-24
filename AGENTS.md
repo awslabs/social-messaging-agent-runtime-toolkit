@@ -48,7 +48,7 @@ Recipe `tool.py` files run agent-side and may import only from `socialagent_runt
 
 ```
 ├── src/socialagent/                    # Lambda Control Layer (pip-installed from the repo into a Lambda layer, not PyPI)
-│   ├── handlers/                # webhook, notification, scheduler_event, event handlers + common, runtime_call
+│   ├── handlers/                # webhook, notification, scheduler_event, event handlers + common, receipts, runtime_call
 │   ├── buffer/                  # Inbound message debounce buffer (SQS-delayed flush, text-only v1)
 │   ├── providers/eum_social.py  # WhatsApp API via EUM Social (only socialmessaging caller)
 │   ├── memory/writer.py         # AgentCore Memory writer

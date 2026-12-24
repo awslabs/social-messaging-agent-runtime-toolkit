@@ -128,6 +128,21 @@ async def test_send_text_immediate_bypasses_queue_inside_context() -> None:
 
 
 @pytest.mark.asyncio
+async def test_receipt_is_queue_metadata_not_part_of_the_provider_payload() -> None:
+    card = {"type": "interactive", "payload": {}}
+    with notify_mod.outbound_context() as queue:
+        await notify_mod.send_message("+521", card, receipt_id="a" * 32)
+        await notify_mod.send_message("+521", card)
+    assert queue[0]["receipt_id"] == "a" * 32
+    assert "receipt_id" not in queue[1]
+    assert (
+        queue[0]["message"]
+        == queue[1]["message"]
+        == {"type": "interactive", "payload": {}}
+    )
+
+
+@pytest.mark.asyncio
 async def test_send_text_non_immediate_still_queues_inside_context() -> None:
     """Regression: default (immediate=False) still queues inside the context."""
     mock_client = MagicMock()
