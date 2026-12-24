@@ -64,8 +64,6 @@ run "no_account_wide_agentcore" {
       "bedrock-agentcore:GetEvent",
       "bedrock-agentcore:ListEvents",
       "bedrock-agentcore:DeleteEvent",
-      "bedrock-agentcore:GetLastKTurns",
-      "bedrock-agentcore:SearchMemory",
       "bedrock-agentcore:RetrieveMemoryRecords",
     ]))) == 0
     error_message = "The runtime role may allow only the workload token and the stack Memory's data-plane actions from AgentCore."
