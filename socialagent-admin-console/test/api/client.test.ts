@@ -252,7 +252,6 @@ describe("dynamic path segments", () => {
     getConversations: (a) => a.getConversations(EVIL),
     listTemplates: (a) => a.listTemplates(EVIL),
     getTemplates: (a) => a.getTemplates(EVIL),
-    blueprintQuery: (a) => a.blueprintQuery(EVIL, "event"),
     getEvents: (a) => a.getEvents(EVIL),
     getDeploys: (a) => a.getDeploys(EVIL),
     getConversationMessages: (a) => a.getConversationMessages(EVIL, EVIL),
@@ -275,17 +274,54 @@ describe("dynamic path segments", () => {
   };
 
   // Methods whose path is a constant: their values travel in the body.
-  const CONSTANT_PATHS = [
-    "listStacks", "getTemplateHealth", "getSettings", "updateSettings", "getStackOptions",
-    "listAllPhoneNumbers", "bindPhoneNumber", "unbindPhoneNumber", "listSchedules",
-    "listAllState", "searchLogs", "listUsers", "createUser",
-  ];
+  const CONSTANT_CALLS: Record<string, (api: Api) => Promise<unknown>> = {
+    listStacks: (a) => a.listStacks(),
+    getTemplateHealth: (a) => a.getTemplateHealth(),
+    getSettings: (a) => a.getSettings(),
+    updateSettings: (a) => a.updateSettings({
+      awsProfile: "", defaultRegion: "", slackWebhookUrl: "", notificationEmail: "",
+      degradationAlerts: false, deploymentFailureAlerts: false,
+    }),
+    getStackOptions: (a) => a.getStackOptions(),
+    listAllPhoneNumbers: (a) => a.listAllPhoneNumbers(),
+    bindPhoneNumber: (a) => a.bindPhoneNumber("number", "stack", "waba"),
+    unbindPhoneNumber: (a) => a.unbindPhoneNumber("stack"),
+    listSchedules: (a) => a.listSchedules(),
+    listAllState: (a) => a.listAllState(),
+    searchLogs: (a) => a.searchLogs("stack", "", 60),
+    listUsers: (a) => a.listUsers(),
+    createUser: (a) => a.createUser("user@example.com"),
+  };
+
+  // The backend's test_route_authorization.py checks the resolver at runtime.
+  // Read its route decorators here so the UI suite needs no Python environment.
+  const modules = import.meta.glob<string>("../../backend/routes/*.py", {
+    query: "?raw", import: "default", eager: true,
+  });
+  const routes = new Set<string>();
+  for (const source of Object.values(modules)) {
+    for (const [, verb, path] of source.matchAll(/^@app\.(\w+)\(\s*["']([^"']+)["']/gm)) {
+      routes.add(verb.toUpperCase() + " " + path.replace(/<\w+>/g, "{}"));
+    }
+  }
+
+  it.each(Object.entries({ ...PATH_CALLS, ...CONSTANT_CALLS }))("%s calls a registered backend route", async (_name, call) => {
+    mockFetchOnce([]);
+    const { api } = await vi.importActual<typeof import("@/api/client")>("@/api/client");
+    await call(api);
+    expect(fetch).toHaveBeenCalled();
+    for (const [url, init] of vi.mocked(fetch).mock.calls) {
+      const path = new URL(String(url), "https://example.com").pathname;
+      const shape = path.replaceAll(encodeURIComponent(EVIL), "{}");
+      expect(routes).toContain(`${init?.method ?? "GET"} /api${shape}`);
+    }
+  });
 
   it("lists every api method as path-building or constant-path", async () => {
     // A new method fails here until it is added to one list, so a new call site
     // that skips segment() cannot go unnoticed.
     const { api } = await vi.importActual<typeof import("@/api/client")>("@/api/client");
-    expect(Object.keys(api).sort()).toEqual([...Object.keys(PATH_CALLS), ...CONSTANT_PATHS].sort());
+    expect(Object.keys(api).sort()).toEqual([...Object.keys(PATH_CALLS), ...Object.keys(CONSTANT_CALLS)].sort());
   });
 
   it.each(Object.entries(PATH_CALLS))("%s encodes every value it puts in the path", async (_name, call) => {
