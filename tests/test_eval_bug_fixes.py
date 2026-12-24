@@ -142,6 +142,20 @@ def _first_slot():
     return property_id, catalog.SLOTS.get(property_id)[0]
 
 
+def test_resolve_slot_iso_date(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Clock(catalog.datetime):
+        @classmethod
+        def now(cls):
+            return cls(2027, 11, 9)
+
+    monkeypatch.setattr(catalog, "datetime", Clock)
+    monkeypatch.setattr(catalog, "_slots_cache", {})
+    resolve = catalog.resolve_slot_by_datetime
+    assert resolve("parkview-apartment", "2027-11-13", "17:00")["id"] == "sat_17"
+    for invalid in ("2027-11-18", "2026-11-13", "2027-02-30"):
+        assert resolve("parkview-apartment", invalid, "17:00") is None
+
+
 def test_resolve_slot_exact_english() -> None:
     property_id, slot = _first_slot()
     assert (
