@@ -214,10 +214,17 @@ def _cmd_tfvars(args: argparse.Namespace) -> None:
         raise CliError(
             f"config not found: {cfg_path} (run: socialagent config init --env {args.env})"
         )
-    # The packaged root, not a copy: this command writes nothing.
-    tf_dir = _infra.find_tf_dir(project_dir, args.tf_dir, materialize_copy=False)
-    if not (tf_dir / "variables.tf").is_file():
-        raise CliError(f"could not find {tf_dir / 'variables.tf'}; use --tf-dir")
+    # This command only reads the Terraform root. An explicit module may use
+    # any .tf filename; for the default root keep the checkout/packaged lookup.
+    tf_dir = (
+        Path(args.tf_dir).resolve()
+        if args.tf_dir
+        else _infra.find_tf_dir(project_dir, materialize_copy=False)
+    )
+    if not any(path.is_file() for path in tf_dir.glob("*.tf")):
+        raise CliError(
+            f"could not find Terraform files (*.tf) in {tf_dir}; use --tf-dir"
+        )
     tfvars = generate_tfvars(load(cfg_path), project_dir, tf_dir)
     print(json.dumps(tfvars, indent=2))
 
