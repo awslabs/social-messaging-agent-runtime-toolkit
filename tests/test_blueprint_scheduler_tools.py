@@ -1304,9 +1304,9 @@ cases = {
     "delay_30": layers(T, delay=30),
     "aware_15": layers(T, at_datetime=(T + QUARTER).astimezone(timezone(timedelta(hours=-6))).isoformat()),
     "local_15": layers(T, at_datetime=wall(T + QUARTER, MX), zone=MX),
-    # 02:30 New York time on 2027-03-14 falls in the spring-forward gap, and
-    # 01:30 on 2026-11-01 happens twice; both read at their first offset.
-    "gap_15": layers(datetime(2027, 3, 14, 7, 15, tzinfo=UTC), at_datetime="2027-03-14T02:30:00", zone=NY),
+    # Use the earlier UTC instant for a spring gap and for a repeated hour.
+    "gap_15": layers(datetime(2027, 3, 14, 6, 15, tzinfo=UTC), at_datetime="2027-03-14T02:30:00", zone=NY),
+    "gap_13": layers(datetime(2027, 3, 14, 6, 17, tzinfo=UTC), at_datetime="2027-03-14T02:30:00", zone=NY),
     "fold_15": layers(datetime(2026, 11, 1, 5, 15, tzinfo=UTC), at_datetime="2026-11-01T01:30:00", zone=NY),
     "delay_13": layers(T, delay=13),
 }
@@ -1352,3 +1352,5 @@ def test_a_task_the_tool_takes_the_notification_lambda_takes(tmp_path):
 
     assert out["delay_13"]["tool"], out["delay_13"]
     assert "minutes' notice" in out["delay_13"]["lambda_no_transit"]
+    assert "minutes' notice" in out["gap_13"]["tool"]
+    assert "minutes' notice" in out["gap_13"]["lambda_no_transit"]

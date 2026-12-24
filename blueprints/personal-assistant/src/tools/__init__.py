@@ -169,7 +169,10 @@ def _task_too_soon(timing: dict) -> str:
         fires = timing["at"]
     else:
         try:
-            fires = timing["at"].replace(tzinfo=ZoneInfo(timing["timezone"]))
+            local = timing["at"].replace(tzinfo=ZoneInfo(timing["timezone"]), fold=0)
+            fires = min(local.astimezone(UTC), local.replace(fold=1).astimezone(UTC))
+        except OverflowError:
+            return "at_datetime is outside the supported UTC date range"
         except (ZoneInfoNotFoundError, ValueError, OSError):
             if _have_tz_database():
                 return (
