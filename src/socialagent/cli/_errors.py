@@ -17,6 +17,9 @@ from __future__ import annotations
 # `--env` flag takes its choices from here, so an unusable name is rejected
 # before anything is written.
 ENVIRONMENTS = ("dev", "test", "prod")
+# The admin console's are its own: `environment` in
+# socialagent-admin-console/infra-terraform/variables.tf.
+CONSOLE_ENVIRONMENTS = ("dev", "staging", "prod")
 
 
 class CliError(Exception):

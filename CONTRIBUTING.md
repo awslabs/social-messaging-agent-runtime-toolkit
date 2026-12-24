@@ -92,7 +92,7 @@ You need Python 3.11 or later and [`uv`](https://docs.astral.sh/uv/getting-start
 | `test (py3.11)`, `test (py3.12)` | `make test` | anything |
 | `packaging (pip install)` | `make test-packaging` | `pyproject.toml`, `src/socialagent/cli/_assets.py`, or anything under `blueprints/`, `recipes/` or `packages/socialagent-runtime/` |
 | `backend-test` | `make backend-test` | `socialagent-admin-console/backend/` |
-| `ui (test + build)` | `npm ci` in `socialagent-admin-console/`, then `make ui-test`, `make ui-build` and `make ui-smoke` | the admin console frontend, including that the dev server starts |
+| `ui (test + build)` | `npm ci --ignore-scripts` in `socialagent-admin-console/`, as `socialagent console deploy` runs it, then `make ui-test`, `make ui-build` and `make ui-smoke` | the admin console frontend, including that the dev server starts |
 | `terraform` | `terraform fmt -check -recursive` from the repository root, then `make tf-validate` | any `.tf` file |
 | `terraform-minimum` | `make tf-validate-roots` with Terraform 1.7.x: init and validate of the three roots, without the mocked plans | any `.tf` file |
 

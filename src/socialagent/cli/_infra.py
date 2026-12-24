@@ -29,6 +29,10 @@ downgrade. A refresh deletes files, so it refuses to run through a symlink:
 ``.socialagent/`` or ``.socialagent/infra/`` pointing elsewhere would have it
 empty the directory they point to.
 
+``socialagent console`` keeps a copy of the admin console the same way, in
+``.socialagent/console/``, through :class:`ManagedCopy`: what a copy holds,
+what a refresh keeps and what it is called differ, the refresh does not.
+
 The managed copy cannot deploy yet: ``packaging.tf`` builds the Lambda layer
 from the SDK source in the root's parent directory, which only a checkout
 has. :func:`check_deployable` says so before Terraform fails on it.
@@ -43,6 +47,8 @@ import os
 import re
 import shutil
 import sys
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 from socialagent.cli import _tfvars
@@ -112,10 +118,10 @@ def tree_files(root: Path) -> list[str]:
     return sorted(found)
 
 
-def tree_hash(root: Path) -> str:
-    """SHA-256 over the relative path and bytes of every file in the tree."""
+def tree_hash(root: Path, files: Callable[[Path], list[str]] = tree_files) -> str:
+    """SHA-256 over the relative path and bytes of every file *files* lists."""
     digest = hashlib.sha256()
-    for rel in tree_files(root):
+    for rel in files(root):
         digest.update(rel.encode() + b"\0")
         digest.update((root / rel).read_bytes() + b"\0")
     return digest.hexdigest()
@@ -135,12 +141,42 @@ def _marker_hash(dest: Path) -> str | None:
         return None
 
 
-def _state_paths(root: Path) -> list[Path]:
-    """Terraform's local state under *root*, relative to it."""
+@dataclass(frozen=True)
+class ManagedCopy:
+    """One tree the CLI copies into a project's ``.socialagent/<name>/``.
+
+    ``keep_dirs`` are the directories a refresh leaves in place besides
+    Terraform's state files: what cannot be rebuilt, or what a later command
+    reads before it would rebuild it.
+    """
+
+    name: str
+    label: str
+    files: Callable[[Path], list[str]]
+    probe: str
+    missing: str
+    keep_dirs: frozenset[str] = _STATE_DIRS
+
+    def dest(self, project_dir: Path) -> Path:
+        return project_dir / ".socialagent" / self.name
+
+
+STACK_COPY = ManagedCopy(
+    name="infra",
+    label="Terraform",
+    files=tree_files,
+    probe="main.tf",
+    missing="could not find infra-terraform/ — run from inside the SMART "
+    "checkout, or pass --tf-dir",
+)
+
+
+def _kept_paths(root: Path, keep_dirs: frozenset[str] = _STATE_DIRS) -> list[Path]:
+    """Terraform's local state and the *keep_dirs* under *root*, relative to it."""
     found: list[Path] = []
     for current, dirs, files in os.walk(root):
         rel = Path(current).relative_to(root)
-        for d in [d for d in dirs if d in _STATE_DIRS]:
+        for d in [d for d in dirs if d in keep_dirs]:
             found.append(rel / d)
             dirs.remove(d)
         dirs[:] = [d for d in dirs if d != ".terraform"]
@@ -149,7 +185,11 @@ def _state_paths(root: Path) -> list[Path]:
 
 
 def materialize(
-    project_dir: Path, source: Path | None = None, version: str | None = None
+    project_dir: Path,
+    source: Path | None = None,
+    version: str | None = None,
+    *,
+    copy: ManagedCopy = STACK_COPY,
 ) -> Path:
     """Return the project's managed copy of *source*, (re)creating it if needed.
 
@@ -157,19 +197,16 @@ def materialize(
     the marker records, to the CLI's version. A copy whose marker and content
     both hash to *source* is used as it is; any other (missing, partial,
     edited, or from another CLI version or build) is refreshed in place,
-    keeping Terraform's local state where it is.
+    keeping Terraform's local state, and *copy*'s ``keep_dirs``, where they are.
     """
     source = (source or terraform_dir()).resolve()
-    if not (source / "main.tf").is_file():
-        raise CliError(
-            "could not find infra-terraform/ — run from inside the SMART "
-            "checkout, or pass --tf-dir"
-        )
+    if not (source / copy.probe).is_file():
+        raise CliError(copy.missing)
     version = version or _cli_version()
-    dest = managed_root(project_dir)
-    _refuse_symlinks(project_dir, dest)
-    digest = tree_hash(source)
-    if _marker_hash(dest) == digest and tree_hash(dest) == digest:
+    dest = copy.dest(project_dir)
+    _refuse_symlinks(project_dir, dest, copy.label)
+    digest = tree_hash(source, copy.files)
+    if _marker_hash(dest) == digest and tree_hash(dest, copy.files) == digest:
         return dest
 
     _tfvars.work_dir(project_dir)
@@ -182,8 +219,8 @@ def materialize(
     # complete copy and the next run refreshes it again.
     (dest / MARKER).unlink(missing_ok=True)
     if replacing:
-        _clear_all_but_state(dest)
-    for rel in tree_files(source):
+        _clear_all_but_state(dest, copy.keep_dirs)
+    for rel in copy.files(source):
         target = dest / rel
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source / rel, target)
@@ -193,32 +230,32 @@ def materialize(
     shown = os.path.relpath(dest, project_dir)
     # stderr, so `config` output piped to another program stays parseable.
     print(
-        f"Terraform: this CLI's copy, {'refreshed' if replacing else 'written'} to "
+        f"{copy.label}: this CLI's copy, {'refreshed' if replacing else 'written'} to "
         f"{shown} (managed by socialagent: edits there are overwritten)",
         file=sys.stderr,
     )
     return dest
 
 
-def _refuse_symlinks(project_dir: Path, dest: Path) -> None:
+def _refuse_symlinks(project_dir: Path, dest: Path, label: str = "Terraform") -> None:
     """Refuse a managed copy reached through a symlink below the project.
 
     A refresh deletes everything in the copy but Terraform's state, so a
-    symlinked ``.socialagent/`` or ``.socialagent/infra/`` would have it empty
-    whatever directory the link points to.
+    symlinked ``.socialagent/`` or ``.socialagent/<copy>/`` would have it
+    empty whatever directory the link points to.
     """
     for path in (project_dir / ".socialagent", dest):
         if path.is_symlink():
             raise CliError(
-                f"{path} is a symlink; the Terraform copy the CLI manages there "
+                f"{path} is a symlink; the {label} copy the CLI manages there "
                 "is refreshed by deleting files, so it must be a real directory. "
                 "Remove the link, or pass --tf-dir to run Terraform you own."
             )
 
 
-def _clear_all_but_state(root: Path) -> None:
-    """Delete everything under *root* except Terraform's local state and its parents."""
-    keep = set(_state_paths(root))
+def _clear_all_but_state(root: Path, keep_dirs: frozenset[str] = _STATE_DIRS) -> None:
+    """Delete everything under *root* except Terraform's local state, *keep_dirs* and their parents."""
+    keep = set(_kept_paths(root, keep_dirs))
     parents = {parent for rel in keep for parent in rel.parents}
 
     def clear(rel: Path) -> None:
@@ -259,6 +296,12 @@ def _checkout(start: Path) -> Path | None:
         (p / "infra-terraform" for p in (start, *start.parents) if _is_checkout(p)),
         None,
     )
+
+
+def checkout_root(start: Path) -> Path | None:
+    """The nearest SMART checkout from *start* upward, or ``None``."""
+    tf = _checkout(start)
+    return tf.parent if tf is not None else None
 
 
 def find_tf_dir(

@@ -137,7 +137,8 @@ jobs:
           node-version: "22"
           cache: npm
           cache-dependency-path: socialagent-admin-console/package-lock.json
-      - run: npm ci
+      # As `socialagent console deploy` installs it: no package's install script runs.
+      - run: npm ci --ignore-scripts
       # Test and build share one job so npm ci is paid once.
       - run: npm run test
       - run: npm run build
@@ -160,8 +161,9 @@ jobs:
         run: terraform fmt -check -recursive
       # tf-validate inits all three roots with -backend=false and an isolated
       # TF_DATA_DIR, so no AWS credentials and no remote state are involved, and
-      # runs infra-terraform/tftest/ (terraform test, mocked providers, plan
-      # only), which needs Terraform 1.11 or later (override_during).
+      # runs infra-terraform/tftest/ and the console's tftest/ (terraform test,
+      # mocked providers, plan only), which needs Terraform 1.11 or later
+      # (override_during).
       - name: validate
         run: make tf-validate
       # The Python test jobs have no terraform binary, so the tests that need

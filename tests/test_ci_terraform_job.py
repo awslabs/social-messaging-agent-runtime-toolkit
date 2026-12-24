@@ -144,7 +144,13 @@ def test_tf_validate_roots_validates_every_root_without_the_plan_tests():
     assert re.search(r"^tf-validate: tf-validate-roots\b", full, re.M), (
         "make tf-validate no longer validates the roots first"
     )
-    assert any("test -test-directory=tftest" in line for line in _recipe("tf-validate"))
+    tests = [
+        line for line in _recipe("tf-validate") if "test -test-directory=tftest" in line
+    ]
+    for chdir in ("-chdir=$(TF_DIR) ", "-chdir=$(UI_DIR)/infra-terraform "):
+        assert any(chdir in line for line in tests), (
+            f"make tf-validate no longer runs the mocked plan tests in {chdir}"
+        )
 
 
 def test_github_validates_the_roots_on_the_declared_minimum():

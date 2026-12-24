@@ -93,6 +93,7 @@ module "api" {
   cognito_user_pool_client_id = module.auth.client_id
   tags                        = local.common_tags
   kms_key_arn                 = aws_kms_key.main.arn
+  backend_dir                 = var.backend_dir
 
   # Scope CORS to the CloudFront console origin instead of "*". The
   # frontend module takes no API input, so this creates no dependency cycle.
