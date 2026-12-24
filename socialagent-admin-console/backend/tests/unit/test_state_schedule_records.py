@@ -1,15 +1,7 @@
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""The state views leave out the scheduler's firing records.
-
-With the state table on, the scheduler and notification Lambdas write one
-record per scheduled firing under a partition key of its own, ``_schedule#``
-and a hash of the schedule id (``FiringRecord`` in
-``src/socialagent/handlers/scheduled.py``). Those rows belong to no user, so
-neither the stack's State tab nor the global State page lists them or counts
-their partition as a user.
-"""
+"""Neither State view lists internal records or counts their partitions as users."""
 
 import json
 from decimal import Decimal
@@ -66,6 +58,15 @@ def state_routes(monkeypatch):
             "data": json.dumps(True),
             "ttl": 1762419600,
         })
+        for pk, sk in [
+            ("_ratelimit#3f2a9c1d", "counter"),
+            ("_schedlock#3f2a9c1d", "lease"),
+            ("_inbound#3f2a9c1d", "last"),
+            ("_other", "internal"),
+            (f"buf#{PHONE}", "meta"),
+            (f"buf#{PHONE}", "message#1"),
+        ]:
+            table.put_item(Item={"pk": pk, "sk": sk, "data": json.dumps(True), "ttl": 1762419600})
         yield state
 
 
