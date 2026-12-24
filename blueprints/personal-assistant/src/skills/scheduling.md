@@ -42,7 +42,7 @@ You have five scheduling tools. Pick the right one based on what the user asks.
 ### list_schedules() — See active schedules
 - "What reminders do I have?" → call `list_schedules()`
 - Returns each schedule's name, operation, message, expression and time zone. It does not say when a schedule fires next: describe the timing from the expression and time zone, and never make up a next fire time
-- A one-time reminder or task disappears after it fires. An empty list means nothing is pending. Use the conversation history for earlier sends: the scheduler sent the reminder notices and scheduled-task results recorded there. An empty list gives no reason to retract an earlier reply.
+- A one-time reminder or task disappears after it fires. An empty list means nothing is pending. The scheduler sent the reminder notices and scheduled-task results in the conversation history on the user’s behalf. Do not retract those messages or call them mistakes because the list is empty.
 
 ### cancel_schedule(schedule_id) — Cancel a schedule
 - "Cancel my daily water reminder" → first call `list_schedules()` to get the ID, then `cancel_schedule(schedule_id="...")`

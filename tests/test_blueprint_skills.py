@@ -186,7 +186,10 @@ def _scheduling_section(heading: str) -> str:
 def test_personal_assistant_interprets_pending_schedules():
     listing = _scheduling_section("list_schedules")
     assert "after it fires" in listing and "nothing is pending" in listing
-    assert "scheduler sent the reminder notices and scheduled-task results" in listing
+    assert (
+        "The scheduler sent the reminder notices and scheduled-task results" in listing
+    )
+    assert "Do not retract those messages or call them mistakes" in listing
 
     text = (_PA / "src" / "skills" / "scheduling.md").read_text()
     rule = next(
