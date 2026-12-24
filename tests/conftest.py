@@ -71,3 +71,13 @@ def _clear_sns_signing_key_cache():
     eum_social = sys.modules.get("socialagent.providers.eum_social")
     if eum_social is not None:
         eum_social._sns_signing_key.cache_clear()
+
+
+@pytest.fixture
+def dev_inbox(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Isolate the vendored runtime inbox for tests that import notify."""
+    import notify as notify_mod  # noqa: PLC0415
+
+    monkeypatch.setenv("NOTIFICATION_LAMBDA_ARN", "__socialagent_dev__")
+    monkeypatch.setattr(notify_mod, "_DEV_INBOX_DIR", tmp_path)
+    monkeypatch.setattr(notify_mod, "_DEV_INBOX_PATH", tmp_path / "inbox.json")
