@@ -99,6 +99,25 @@ updates:
       ui-minor-patch:
         update-types: [minor, patch]
 
+  # The documentation site (site/). Its dependencies are pinned exactly, so every
+  # bump arrives as a PR; build the site before merging.
+  - package-ecosystem: npm
+    directory: /site
+    versioning-strategy: increase-if-necessary
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+      semver-major-days: 30
+    groups:
+      # Astro, its integrations and Mermaid release against each other, so every
+      # bump to them, a major included, arrives as one PR. Listed before
+      # site-minor-patch because a dependency joins the first group it matches.
+      astro:
+        patterns: ["astro", "@astrojs/*", "starlight-links-validator", "astro-mermaid", "mermaid"]
+      site-minor-patch:
+        update-types: [minor, patch]
+
   - package-ecosystem: terraform
     directories:
       - /infra-terraform
