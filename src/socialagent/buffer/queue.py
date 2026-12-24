@@ -31,7 +31,9 @@ def _sqs_client(region: str):
     return boto3.client("sqs", region_name=region)
 
 
-async def send_flush(config: SocialAgentConfig, phone: str, seq: int) -> None:
+async def send_flush(
+    config: SocialAgentConfig, phone: str, seq: int, *, attempt: int = 0
+) -> None:
     """Enqueue a delayed flush for ``phone`` carrying generation token ``seq``.
 
     ``DelaySeconds`` is the debounce window — the flush fires that many seconds
@@ -42,7 +44,11 @@ async def send_flush(config: SocialAgentConfig, phone: str, seq: int) -> None:
     if not queue_url:
         return
     delay = min(900, max(0, config.buffer_window_seconds))
-    body = json.dumps({"phone": phone, "seq": seq})
+    payload = {"phone": phone, "seq": seq}
+    if attempt:
+        payload["attempt"] = attempt
+        delay = 5  # Recheck a busy lease without waiting another full debounce window.
+    body = json.dumps(payload)
     await asyncio.to_thread(
         _sqs_client(config.region).send_message,
         QueueUrl=queue_url,
