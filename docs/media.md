@@ -114,7 +114,7 @@ Supported kinds: `image` for JPEG, PNG, GIF and WebP; `document` for PDF, CSV, D
 
 **Staging and the versioned bucket.** Staging writes each file twice. EUM Social writes the download to `<prefix>/media/<media_id>.<ext>`, and `download_media` deletes it once it has read it; nothing deletes the staged copy under `<prefix>/media/inbound/`, which expires after a day. The bucket is versioned, so neither the delete nor the expiration removes the data: each leaves it as a noncurrent version. The inbound rule removes the staged copy's version a day later, about two days after staging, but the transit copy is outside `media/inbound/`, so the bucket-wide rule removes its version, 30 days after the read. [How long media stays in S3](#how-long-media-stays-in-s3) gives every figure, the shared-bucket case and what remains to be done.
 
-In `socialagent dev`, an attachment can point at a local file instead of S3: `{"kind": "image", "format": "png", "path": "/tmp/pic.png"}`.
+In `socialagent dev`, an attachment can point at a local file instead of S3: `{"kind": "image", "format": "png", "path": "/tmp/pic.png"}`. Only dev mode (`NOTIFICATION_LAMBDA_ARN` set to `__socialagent_dev__`, as `socialagent dev` sets it) reads `path`; a deployed runtime reads attachments from `s3` only and skips one that names no `s3`.
 
 ## Outbound Media
 

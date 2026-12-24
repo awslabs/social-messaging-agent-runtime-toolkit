@@ -8,9 +8,9 @@ E2E smoke tests against a deployed SMART stack.
 Reads connection info from socialagent.<env>.yaml and invokes the AgentCore Runtime
 directly. Tests the full agent loop: prompt -> LLM -> tools -> response.
 
-The credentials need bedrock-agentcore:InvokeAgentRuntime on the stack's runtime and
+The credentials need bedrock-agentcore:InvokeAgentRuntime on the stack's runtime,
 scheduler:ListSchedules, which the scheduling check uses to read back the reminder the
-turn created.
+turn created, and kms:Encrypt on the grant key below.
 
 Each invoke carries a recipient grant for the test phone, as the webhook's do,
 so the agent's immediate sends, typing and schedules go out. The script mints it
@@ -18,7 +18,14 @@ with the stack's key: outputs.recipient_grant_key_arn (written by
 `socialagent config sync` and `deploy`), or RECIPIENT_GRANT_KEY_ARN to override.
 The key policy lets a role encrypt with it only when the role is in the stack's
 recipient_grant_test_minter_arns (set under `terraform:` on a test stack); for
-an assumed role that is the role ARN, not the session ARN.
+an assumed role that is the role ARN, not the session ARN. Its one Allow, to the
+account root, defers to IAM, so the role, which must be in the stack's account,
+also needs kms:Encrypt on the key in its IAM policy. That policy can require the
+encryption context socialagent:purpose=recipient-grant, which every mint sends.
+
+Each invoke names the stack's memory id, outputs.memory_id, as the webhook's do.
+The test conversations are kept in the stack's AgentCore Memory under the test
+phone.
 
 Usage:
     cd projects/<your-bot>
@@ -69,7 +76,20 @@ def grant_minter(config: dict, kms_client=None) -> Callable[[], str]:
     return lambda: mint_grant(PHONE, source="conversation", key_arn=key_arn, kms_client=kms_client)
 
 
-def invoke(client, runtime_arn: str, prompt: str, session_id: str, memory_id: str = "__socialagent_dev__", *, mint: Callable[[], str]) -> str:
+def stack_memory_id(config: dict) -> str:
+    """The stack's memory id; exits first without one.
+
+    The turns use the stack's AgentCore Memory, as the webhook's do.
+    """
+    memory_id = (config.get("outputs") or {}).get("memory_id", "")
+    if not memory_id:
+        print(f"{FAIL} No memory id: outputs.memory_id is empty")
+        print("  Run: socialagent config sync --env <env>")
+        sys.exit(1)
+    return memory_id
+
+
+def invoke(client, runtime_arn: str, prompt: str, session_id: str, memory_id: str, *, mint: Callable[[], str]) -> str:
     ts = int(time.time())
     payload = {
         "prompt": prompt,
@@ -178,7 +198,7 @@ def main():
 
     config = load_config(args.env)
     arn = config["outputs"]["runtime_arn"]
-    memory_id = config["outputs"].get("memory_id", "__socialagent_dev__")
+    memory_id = stack_memory_id(config)
     project = config.get("project", "?")
     env = config.get("environment", args.env)
 

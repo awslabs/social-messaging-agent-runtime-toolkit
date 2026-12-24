@@ -20,7 +20,9 @@ bytes read from S3. An agent that never calls it, or an older payload with no
 ``accepts`` is the caller's declaration of what its model takes. It lives at the call
 site, next to the model, rather than in a setting that can drift from it.
 
-Runtime layer: imports only the standard library and boto3.
+A local ``path`` instead of ``s3`` is read only in dev mode (``config.is_dev_mode``).
+
+Runtime layer: imports only the standard library, boto3 and the runtime's config.
 """
 
 from __future__ import annotations
@@ -32,6 +34,11 @@ from pathlib import Path
 from typing import Any
 
 import boto3
+
+try:
+    from .config import config
+except ImportError:
+    from config import config  # type: ignore[no-redef]
 
 logger = logging.getLogger(__name__)
 
@@ -60,8 +67,13 @@ def _document_name(filename: str | None) -> str:
     return name or "document"
 
 
+def _local_path(att: dict) -> str | None:
+    # Dev mode comes from the runtime's config (config.is_dev_mode).
+    return att.get("path") if config.is_dev_mode else None
+
+
 def _read(att: dict, s3: Any | None, region: str) -> bytes:
-    path = att.get("path")
+    path = _local_path(att)
     if path:
         return Path(path).read_bytes()
     loc = att["s3"]
@@ -107,7 +119,7 @@ def build_prompt(
         if (
             kind not in _LIMITS
             or not att.get("format")
-            or not (att.get("s3") or att.get("path"))
+            or not (att.get("s3") or _local_path(att))
         ):
             logger.warning(
                 "Skipping malformed attachment: %s",
@@ -129,7 +141,7 @@ def build_prompt(
             logger.warning(
                 "Could not read %s attachment %s",
                 kind,
-                att.get("s3") or att.get("path"),
+                att.get("s3") or _local_path(att),
                 exc_info=True,
             )
             continue

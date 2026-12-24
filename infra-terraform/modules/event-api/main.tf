@@ -214,6 +214,17 @@ resource "aws_api_gateway_integration" "sns" {
 
   request_parameters = { "integration.request.header.Content-Type" = "'application/x-www-form-urlencoded'" }
   request_templates  = { "application/json" = "Action=Publish&TopicArn=$util.urlEncode('${aws_sns_topic.events.arn}')&Message=$util.urlEncode($input.body)" }
+  # Events are JSON and application/json is the only template, so API Gateway
+  # answers 415 to any other Content-Type. A request with no Content-Type is
+  # read as application/json.
+  passthrough_behavior = "NEVER"
+
+  # A new stack is created with NEVER; a stack deployed before keeps the
+  # setting it has. The provider replaces the integration to change it, and
+  # the replacement inherits the deployment's create_before_destroy: its
+  # destroy deletes the integration the create just wrote, and the event API
+  # answers 500 until a second apply.
+  lifecycle { ignore_changes = [passthrough_behavior] }
 }
 
 resource "aws_api_gateway_method_response" "ok" {
@@ -235,8 +246,35 @@ resource "aws_api_gateway_integration_response" "ok" {
 # Deploy
 resource "aws_api_gateway_deployment" "events" {
   rest_api_id = aws_api_gateway_rest_api.events.id
-  triggers    = { redeployment = sha1(jsonencode([aws_api_gateway_resource.events, aws_api_gateway_method.post_event, aws_api_gateway_integration.sns])) }
-  depends_on  = [aws_api_gateway_integration.sns]
+  triggers = {
+    # Snapshot the route only after its responses exist. Hash stable attributes
+    # rather than whole provider objects so an unchanged plan stays unchanged.
+    redeployment = sha1(jsonencode([
+      aws_api_gateway_resource.events.id,
+      aws_api_gateway_resource.events.path_part,
+      aws_api_gateway_authorizer.webhook.id,
+      aws_api_gateway_authorizer.webhook.name,
+      aws_api_gateway_authorizer.webhook.type,
+      aws_api_gateway_authorizer.webhook.authorizer_uri,
+      aws_api_gateway_authorizer.webhook.identity_source,
+      aws_api_gateway_authorizer.webhook.authorizer_result_ttl_in_seconds,
+      aws_api_gateway_method.post_event.id,
+      aws_api_gateway_method.post_event.authorization,
+      aws_api_gateway_method.post_event.authorizer_id,
+      aws_api_gateway_method.post_event.api_key_required,
+      aws_api_gateway_integration.sns.id,
+      aws_api_gateway_integration.sns.type,
+      aws_api_gateway_integration.sns.integration_http_method,
+      aws_api_gateway_integration.sns.uri,
+      aws_api_gateway_integration.sns.request_templates,
+      aws_api_gateway_integration.sns.request_parameters,
+      aws_api_gateway_integration.sns.credentials,
+      aws_api_gateway_integration.sns.passthrough_behavior,
+      aws_api_gateway_method_response.ok.id,
+      aws_api_gateway_integration_response.ok.id,
+      aws_api_gateway_integration_response.ok.response_templates,
+    ]))
+  }
   lifecycle { create_before_destroy = true }
 }
 

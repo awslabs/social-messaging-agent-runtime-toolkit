@@ -140,6 +140,8 @@ alerts), and a set of quick links to AWS observability consoles (CloudWatch logs
 metrics, and alarms; X-Ray; Lambda; CodeBuild). Settings are stored in the
 console's DynamoDB settings table.
 
+Settings shows a saved Slack webhook URL as `********`: saving the form keeps it, typing the whole new URL replaces it, and clearing the field removes it. Nothing reads the notification settings yet ([#73](https://github.com/awslabs/social-messaging-agent-runtime-toolkit/issues/73)).
+
 ---
 
 ## Stack Detail Tabs
@@ -155,7 +157,7 @@ an inline error message; the other tabs and the global navigation are unaffected
 
 The operational health view. A table lists each Lambda (webhook, notification, event, and scheduler when the stack deploys that opt-in Lambda, which the registry's `features.scheduler` records) with its health probe result, 24-hour invocation totals, user invocations vs. console-fired health probes, error count, error rate, when the function was last modified (deployed or reconfigured), and status, plus a per-Lambda **Restart** action (forces a cold start on the next invocation, behind a confirmation modal). Below it, a "Recent errors" section expands individual error log entries; it is hidden while there are none, so a Lambda whose log group could not be read in full is named in a warning in its place. An "AgentCore runtime" panel shows runtime status, runtime and memory IDs, and the 24-hour webhook event count, with a **Restart runtime** action (confirmation required, since it causes brief downtime).
 
-**Restart** and **Restart runtime** (both need the `operator` group; Nuclear reset needs `admin`) change configuration that Terraform owns, so the next `socialagent deploy` plans changes nobody made in code. **Restart** forces the cold start by adding a `RESTART_TIMESTAMP` environment variable to the function, and the deploy plans an in-place update of that function that removes it. **Restart runtime** calls `UpdateAgentRuntime` with the runtime's whole current configuration (every field `GetAgentRuntime` returns that the update accepts) and changes only the description. That publishes a new runtime version with the description `Restarted from admin console at <time>`, and the deploy plans an update that sets the description back to `<project> agent runtime`. Read the next deploy's plan before applying it.
+**Restart** and **Restart runtime** (both need the `operator` group; Nuclear reset needs `admin`) change configuration that Terraform owns, so the next `socialagent deploy` plans changes nobody made in code. **Restart** forces the cold start by adding a `RESTART_TIMESTAMP` environment variable to the function, and the deploy plans an in-place update of that function that removes it. Restart accepts webhook, notification, event, and scheduler when the stack has it; any other name gets a 400. **Restart runtime** calls `UpdateAgentRuntime` with the runtime's whole current configuration (every field `GetAgentRuntime` returns that the update accepts) and changes only the description. That publishes a new runtime version with the description `Restarted from admin console at <time>`, and the deploy plans an update that sets the description back to `<project> agent runtime`. Read the next deploy's plan before applying it.
 
 When a stack explicitly sets [`MODEL_ID`](configuration.md#model), the Status tab warns if Bedrock reports the model as `LEGACY`. A stack using the blueprint default or one whose model status cannot be read shows no warning.
 

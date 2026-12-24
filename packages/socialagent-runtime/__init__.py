@@ -9,6 +9,7 @@ Vendored into agent projects by `socialagent init`. No Lambda handler code, no p
 from __future__ import annotations
 
 import json
+import math
 import logging
 import threading
 from typing import TypedDict
@@ -30,9 +31,9 @@ from .phone import (
 install_log_masking()
 
 try:
-    from ._span_masking import install_span_masking
+    from ._span_masking import install_span_masking, mask_failed_tool_result
 except ImportError:
-    from _span_masking import install_span_masking  # type: ignore[no-redef]
+    from _span_masking import install_span_masking, mask_failed_tool_result  # type: ignore[no-redef]
 
 # The same text recorded on an OpenTelemetry span (ADOT exports every span);
 # masked on the SDK's Span before the span ends, whoever records it.
@@ -63,12 +64,14 @@ class SocialAgentResponse(TypedDict, total=False):
 
 try:
     from . import attachments, messages
+    from .config import config as runtime_config
     from .constants import SOCIALAGENT_VERSION, DEV_MODE_VALUE
     from .notify import outbound_context as socialagent_notify_context
     from .notify import record_turn
 except ImportError:
     import attachments  # type: ignore[no-redef]
     import messages  # type: ignore[no-redef]
+    from config import config as runtime_config  # type: ignore[no-redef]
     from constants import SOCIALAGENT_VERSION, DEV_MODE_VALUE  # type: ignore[no-redef]
     from notify import outbound_context as socialagent_notify_context  # type: ignore[no-redef]
     from notify import record_turn  # type: ignore[no-redef]
@@ -332,6 +335,13 @@ def _validate_payload(payload: dict) -> dict:
             f"Payload 'socialagent' block missing required field(s): {', '.join(missing)}. "
             "The webhook builds these; a hand-built invocation must include them."
         )
+    # Outside dev mode (config.is_dev_mode) the dev memory id is refused here.
+    if socialagent["memory_id"] == DEV_MODE_VALUE and not runtime_config.is_dev_mode:
+        raise ValueError(
+            f"Payload memory_id is {DEV_MODE_VALUE!r}, which only dev mode accepts "
+            f"(NOTIFICATION_LAMBDA_ARN set to {DEV_MODE_VALUE!r}, as `socialagent dev` "
+            "sets it). Outside dev mode, send the stack's memory id."
+        )
     return socialagent
 
 
@@ -515,9 +525,9 @@ def create_session_manager(payload: dict):
     """Return an AgentCoreMemorySessionManager pre-configured from the SMART payload.
 
     Requires ``strands-agents`` (and ``bedrock-agentcore[strands-agents]``) to be installed.
-    In dev mode (``memory_id == DEV_MODE_VALUE``, which ``socialagent dev``
-    always sends, with or without ``--cloud``), returns a replay-safe Strands
-    ``FileSessionManager`` adapter under the owner-only
+    In dev mode (``config.is_dev_mode``) with ``memory_id == DEV_MODE_VALUE``,
+    which ``socialagent dev`` always sends, with or without ``--cloud``, returns
+    a replay-safe Strands ``FileSessionManager`` adapter under the owner-only
     ``<tmp>/socialagent-dev-<uid>/sessions`` instead, or ``None`` if that cannot
     be imported (Strands then uses its default in-memory session manager).
     Restored reasoning blocks are removed in both modes based on their protocol
@@ -533,7 +543,8 @@ def create_session_manager(payload: dict):
 
     Raises:
         ImportError: If ``bedrock-agentcore[strands-agents]`` is not installed.
-        ValueError: If the ``socialagent`` block is missing or the version does not match.
+        ValueError: If the ``socialagent`` block is missing, the version does not
+            match, or ``memory_id`` is ``DEV_MODE_VALUE`` outside dev mode.
     """
     from bedrock_agentcore.memory.integrations.strands.config import (
         AgentCoreMemoryConfig,
@@ -543,16 +554,32 @@ def create_session_manager(payload: dict):
     )  # noqa: PLC0415
 
     socialagent = _validate_payload(payload)
+    from strands.hooks import AfterToolCallEvent  # noqa: PLC0415
+
+    class _MasksFailedToolResults:
+        """Registers :func:`mask_failed_tool_result` with the session manager's
+        own hooks, so every agent built with it masks a failed tool's text."""
+
+        def register_hooks(self, registry, **kwargs):
+            super().register_hooks(registry, **kwargs)
+            # Last, so a hook the project adds cannot put the text back.
+            registry.add_callback(
+                AfterToolCallEvent, mask_failed_tool_result, order=math.inf
+            )
+
     # NOTE: the Strands integration imports above run before this dev-mode
     # check, so create_session_manager requires bedrock-agentcore[strands-agents]
     # even in dev mode. `socialagent dev` installs that extra, so the FileSessionManager
     # fallback below is reachable in practice. If you call this without the
     # extra, the ImportError surfaces at the top rather than here.
-    if socialagent["memory_id"] == DEV_MODE_VALUE:
+    # _validate_payload also checks the dev memory id against is_dev_mode.
+    if runtime_config.is_dev_mode and socialagent["memory_id"] == DEV_MODE_VALUE:
         try:
             from strands.session.file_session_manager import FileSessionManager  # noqa: PLC0415
 
-            class ReplaySafeFileSessionManager(FileSessionManager):
+            class ReplaySafeFileSessionManager(
+                _MasksFailedToolResults, FileSessionManager
+            ):
                 """FileSessionManager that restores history without replay-unsafe blocks."""
 
                 def list_messages(
@@ -617,7 +644,9 @@ def create_session_manager(payload: dict):
         filter_restored_tool_context=False,
     )
 
-    class ReplaySafeAgentCoreMemorySessionManager(AgentCoreMemorySessionManager):
+    class ReplaySafeAgentCoreMemorySessionManager(
+        _MasksFailedToolResults, AgentCoreMemorySessionManager
+    ):
         """AgentCoreMemorySessionManager that restores history without replay-unsafe blocks."""
 
         def list_messages(self, session_id, agent_id, limit=None, offset=0, **kwargs):
@@ -634,8 +663,9 @@ def create_session_manager(payload: dict):
 def create_memory_client(payload: dict) -> _MemClient | _DevMemClient:
     """Return a MemoryClient wrapper pre-configured from the SMART payload.
 
-    In dev mode (``memory_id == DEV_MODE_VALUE``), returns an in-memory stub
-    that stores turns in a local list and prints writes to stdout.
+    In dev mode (``config.is_dev_mode``) with ``memory_id == DEV_MODE_VALUE``,
+    returns an in-memory stub that stores turns in a local list and prints
+    writes to stdout.
 
     Intended for LangGraph / custom agents that manage their own conversation
     history. The caller is responsible for calling :meth:`_MemClient.log_user_message`
@@ -645,10 +675,12 @@ def create_memory_client(payload: dict) -> _MemClient | _DevMemClient:
         payload: The full invocation payload received by the agent entrypoint.
 
     Raises:
-        ValueError: If the ``socialagent`` block is missing or the version does not match.
+        ValueError: If the ``socialagent`` block is missing, the version does not
+            match, or ``memory_id`` is ``DEV_MODE_VALUE`` outside dev mode.
     """
     socialagent = _validate_payload(payload)
-    if socialagent["memory_id"] == DEV_MODE_VALUE:
+    # As in create_session_manager.
+    if runtime_config.is_dev_mode and socialagent["memory_id"] == DEV_MODE_VALUE:
         return _DevMemClient(phone=payload.get("phone", ""))
     client = MemoryClient(region_name=socialagent.get("region", "us-east-1"))
     return _MemClient(

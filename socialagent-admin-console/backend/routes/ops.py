@@ -131,6 +131,9 @@ def handle_restart_lambda(params, _body):
     if not config:
         return _json(404, {"error": "Stack not found"})
     lambda_suffix = params["lambda_name"]
+    # Only the stack's own Lambda names are accepted, before any Lambda call.
+    if lambda_suffix not in _lambda_suffixes(config):
+        return _json(400, {"error": "Invalid Lambda name"})
     webhook = config.get("outputs", {}).get("webhook_lambda", "")
     prefix = webhook.rsplit("-webhook", 1)[0] if webhook else params["id"]
     fn_name = f"{prefix}-{lambda_suffix}"

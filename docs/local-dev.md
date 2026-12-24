@@ -41,7 +41,7 @@ You: Hola
 
 | Env var | Dev value | Effect |
 |---------|-----------|--------|
-| `MEMORY_ID` | `__socialagent_dev__` | `create_session_manager` returns a `ReplaySafeFileSessionManager`, a `FileSessionManager` subclass that discards restored reasoning blocks (local files under `{tempdir}/socialagent-dev-<uid>/sessions/`, reset each run); `create_memory_client` returns an in-memory stub keyed per-phone |
+| `MEMORY_ID` | `__socialagent_dev__` | the REPL's payload carries the same value as `memory_id`. In dev mode (`NOTIFICATION_LAMBDA_ARN` set to `__socialagent_dev__`, as `socialagent dev` sets it), `create_session_manager` then returns a `ReplaySafeFileSessionManager`, a `FileSessionManager` subclass that discards restored reasoning blocks (local files under `{tempdir}/socialagent-dev-<uid>/sessions/`, reset each run); `create_memory_client` returns an in-memory stub keyed per-phone. Outside dev mode both refuse that `memory_id` with a `ValueError` |
 | `STATE_TABLE_NAME` | `__socialagent_dev__` | `state.get/put/delete` use a shared JSON file at `{tempdir}/socialagent-dev-<uid>/socialagent_dev_state.json` — readable across the user's `socialagent dev` processes. The file keeps no `ttl`, so `ttl_minutes` is ignored: a value never expires and a `claim_once` marker refuses until `/reset`; try expiry with `--cloud` |
 | `NOTIFICATION_LAMBDA_ARN` | `__socialagent_dev__` | `notify.send_text`/`send_message`/`send_template` outside `socialagent_notify_context()`, or with `immediate=True`, write to a shared JSON file at `{tempdir}/socialagent-dev-<uid>/socialagent_dev_inbox.json`, and a message for a different phone shows in that phone's terminal via `/inbox` or the next turn. A send queued inside the context goes to the current user, as in production, with a warning if it named a different phone. Dev mode checks no grant: a deployed stack sends agent code's direct sends only to the phone of a grant, which names the user of the turn for 15 minutes, so a message for a different phone comes from an event or scheduler handler there. `scheduler.schedule` runs a one-shot at once and keeps a recurring schedule in a session registry (see Scheduled Tasks) |
 | `SCHEDULER_ROLE_ARN` | `__socialagent_dev__` | placeholder; dev mode is decided by `NOTIFICATION_LAMBDA_ARN` |
@@ -145,7 +145,7 @@ socialagent dev --cloud --env dev
 With no outputs in the YAML, `--cloud` exits with an error rather than running on local stubs.
 
 In cloud mode:
-- **Memory**: still local. The REPL's payload always carries the dev memory sentinel, so `create_session_manager` returns a file-backed Strands session rather than AgentCore Memory, and `/reset` clears it. `MEMORY_ID` is set to the stack's memory id for handler code that reads the environment
+- **Memory**: still local. Dev mode stays on, because `--cloud` keeps `NOTIFICATION_LAMBDA_ARN` at the sentinel, and the REPL's payload always carries the dev memory sentinel, so `create_session_manager` returns a file-backed Strands session rather than AgentCore Memory, and `/reset` clears it. `MEMORY_ID` is set to the stack's memory id for handler code that reads the environment
 - **State**: reads/writes to real DynamoDB (remember/recall data persists; `/reset` does not clear it)
 - **Notifications**: still stubbed (no real WhatsApp messages sent)
 - **Scheduler**: still stubbed (see Scheduled Tasks)
