@@ -21,6 +21,8 @@ from botocore.exceptions import ConnectTimeoutError, ReadTimeoutError
 from socialagent.buffer import MessageBuffer, combine_prompt, send_flush
 from socialagent.config import SocialAgentConfig
 from socialagent.constants import (
+    INBOUND_CLAIM_PREFIX,
+    INBOUND_CLAIM_TTL_MINUTES,
     RUNTIME_READ_TIMEOUT_SECONDS,
     SOCIALAGENT_VERSION,
     DEFAULT_ERRORS,
@@ -35,6 +37,7 @@ from socialagent.providers.utils import (
     interactive_reply_prompt,
     reaction_prompt,
 )
+from socialagent.state.table import SocialAgentState
 from socialagent.types import InboundMessage, MessageType, OutboundMessage, StatusUpdate
 from socialagent.utils.phone import (
     actor_id_for_phone,
@@ -616,6 +619,68 @@ async def _handle_flush(
     return {"statusCode": 200, "body": "ok"}
 
 
+class InboundClaims:
+    """Claims each inbound message id in the state table, so a turn runs once.
+
+    SNS delivers at least once and Lambda's async queue can hand one event over
+    twice, so a message id seen again must not run its turn again. Same
+    fail-open stance as ``FiringRecord``: a missing table or a DynamoDB error
+    runs the turn unprotected, since a lost reply is worse than a rare duplicate.
+
+    Args:
+        state: The state table the claims are written to.
+    """
+
+    def __init__(self, state: SocialAgentState) -> None:
+        self._state = state
+        # Once per execution environment: a WARNING per message would bury the
+        # rest of the log on a stack that handles many.
+        self._warned_no_table = False
+
+    @staticmethod
+    def _name(message: InboundMessage) -> str:
+        return f"{INBOUND_CLAIM_PREFIX}{message.id}"
+
+    async def claim(self, message: InboundMessage) -> bool | None:
+        """True when this call claimed the id, False for a repeat, None if unclaimable."""
+        if not message.id:
+            return None
+        if not self._state.table_configured:
+            if not self._warned_no_table:
+                self._warned_no_table = True
+                logger.warning(
+                    "STATE_TABLE_NAME is empty, so the webhook cannot tell a "
+                    "message delivered twice from two messages: SNS redelivery "
+                    "runs the turn twice. Turn on the state table "
+                    "(features.state_table: true) to run each message once."
+                )
+            return None
+        try:
+            return await self._state.claim_once(
+                message.sender, self._name(message), INBOUND_CLAIM_TTL_MINUTES
+            )
+        except Exception as exc:  # noqa: BLE001
+            # Fail open. The error text can quote the key, so it is masked.
+            logger.warning(
+                "Message claim for %s not written, running the turn anyway: %s",
+                mask_phone(message.sender),
+                mask_phone(str(exc)),
+            )
+            return None
+
+    async def release(self, message: InboundMessage) -> None:
+        """Give the claim back; its own failure is logged, never raised."""
+        try:
+            await self._state.release_claim(message.sender, self._name(message))
+        except Exception as exc:  # noqa: BLE001
+            # The exception being handled is the one that must reach the DLQ.
+            logger.warning(
+                "Message claim for %s not released: %s",
+                mask_phone(message.sender),
+                mask_phone(str(exc)),
+            )
+
+
 def make_webhook_handler(
     config: SocialAgentConfig,
     provider: MessageProvider,
@@ -635,6 +700,7 @@ def make_webhook_handler(
         on_status: Optional async hook ``(status: StatusUpdate) -> None`` for delivery/read receipts.
     """
     buffer = MessageBuffer(config)
+    claims = InboundClaims(SocialAgentState(config))
 
     async def handler(event: dict, _context: object = None) -> dict:
         if event.get("operation") == "health_check":
@@ -703,6 +769,27 @@ def make_webhook_handler(
             )
             return {"statusCode": 200, "body": "reaction removed"}
 
+        # Claimed before the rate limit, typing and the buffer, so a repeated
+        # delivery counts against no limit, sends no indicator and is not
+        # ingested a second time.
+        claimed = await claims.claim(message)
+        if claimed is False:
+            logger.info(
+                "Dropped a repeated delivery of a message from %s",
+                mask_phone(message.sender),
+            )
+            return {"statusCode": 200, "body": "duplicate"}
+        try:
+            return await _process(message, _context)
+        except Exception:
+            # Only an exception that escapes: the event goes to the DLQ and can
+            # be redriven, which a kept claim would turn into a "duplicate". A
+            # turn the user was told failed returns normally and keeps it.
+            if claimed:
+                await claims.release(message)
+            raise
+
+    async def _process(message: InboundMessage, _context: object) -> dict:
         if is_rate_limited(message.sender):
             logger.warning("Rate limited user %s", mask_phone(message.sender))
             throttle_msg = (config.error_messages or {}).get(

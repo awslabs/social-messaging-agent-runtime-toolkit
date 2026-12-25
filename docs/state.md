@@ -22,7 +22,7 @@ async def handle_onboarding(event: dict, ctx: EventContext):
     await ctx.state.delete(phone, "onboarding_step")
 ```
 
-`ctx.state.claim_once(phone, name, ttl_minutes=60)` takes a one-shot marker as the agent's `claim_once` does (see [API](#api)), with the same item shape: `True` for the first caller, `False` for every later one. Without the table it returns `None`. The scheduler Lambda uses it to run each firing of a schedule at most once, and so does the notification Lambda for a schedule's built-in send on a stack without the scheduler Lambda ([Events and scheduling](events-scheduling.md#handling-scheduled-events)).
+`ctx.state.claim_once(phone, name, ttl_minutes=60)` takes a one-shot marker as the agent's `claim_once` does (see [API](#api)), with the same item shape: `True` for the first caller, `False` for every later one. Without the table it returns `None`. The scheduler Lambda uses it to run each firing of a schedule at most once, and so does the notification Lambda for a schedule's built-in send on a stack without the scheduler Lambda ([Events and scheduling](events-scheduling.md#handling-scheduled-events)). The webhook Lambda uses it to run each inbound message id once, under the name `inbound-{message_id}`; its role has `BatchWriteItem` but not `DeleteItem`, so it releases a claim with `ctx.state.release_claim`, which deletes through `batch_writer`.
 
 ### From the Agent (socialagent_runtime)
 
@@ -106,7 +106,9 @@ atomic write — a naive read-then-write would let two concurrent callers both
 see "not claimed" and both proceed. A marker whose `ttl` has passed counts as
 absent, even if DynamoDB has not deleted it yet, so it does not refuse a new claim.
 
-Use this for inbound-event idempotency: WhatsApp/SNS delivery is
+The webhook already claims each inbound message id itself (when the state table is on), under `inbound-{message_id}`, so it drops a message delivered twice before your agent sees it. Name your own claims differently: `msg-{message_id}` below is a different name on purpose, and the webhook never uses it, so the two do not collide.
+
+Use this for idempotency of your own side effects: WhatsApp/SNS delivery is
 at-least-once, so the same message can be processed more than once (retry, or
 two warm containers racing). Check the claim before doing the actual work:
 

@@ -100,6 +100,21 @@ not accept for up to 24 hours by default, and Lambda's async queue keeps an
 event for up to 6 hours.
 """
 
+INBOUND_CLAIM_TTL_MINUTES: int = 48 * 60
+"""How long the webhook remembers an inbound WhatsApp message id it has run.
+
+Longer than SNS or Lambda's async queue hands the same event over again, as for
+``SCHEDULE_FIRING_TTL_MINUTES``.
+"""
+
+INBOUND_CLAIM_PREFIX: str = "inbound-"
+"""Prefix of the webhook's claim name for a message id.
+
+Not ``msg-``: ``docs/state.md`` has an agent claim ``msg-{id}`` in the same
+``claim#`` items, and the same name would make every such agent see its own
+claim already taken and drop each message.
+"""
+
 NOTIFICATION_SCHEDULE_OPERATIONS: frozenset[str] = frozenset(
     {"send_message", "send_template", "send_text"}
 )

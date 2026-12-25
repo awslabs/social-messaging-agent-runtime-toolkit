@@ -213,6 +213,29 @@ class SocialAgentState:
 
         return await asyncio.to_thread(_claim)
 
+    async def release_claim(self, phone: str, name: str) -> None:
+        """Delete the ``claim#{name}`` marker, so the event can be claimed again.
+
+        Deletes through ``batch_writer`` because the webhook Lambda's role holds
+        ``dynamodb:BatchWriteItem`` on the table but not ``DeleteItem``.
+
+        Args:
+            phone: The partition key the claim was written under.
+            name: The name passed to :meth:`claim_once`.
+
+        Raises:
+            botocore.exceptions.ClientError: any DynamoDB error.
+        """
+        table = self._table()
+        if table is None:
+            return
+
+        def _release() -> None:
+            with table.batch_writer() as batch:
+                batch.delete_item(Key={"pk": phone, "sk": f"claim#{name}"})
+
+        await asyncio.to_thread(_release)
+
     async def lease(self, pk: str, name: str, seconds: int) -> str | None | bool:
         """Hold the ``lease#{name}`` item for ``seconds``; a token while held.
 

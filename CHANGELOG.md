@@ -4,6 +4,10 @@ All notable changes to SMART, the Social Messaging Agent Runtime Toolkit, are re
 
 ## [Unreleased]
 
+### Fixed
+
+- The webhook runs each inbound WhatsApp message id once when the state table is on. SNS and Lambda deliver at least once, and a message delivered twice used to run the agent turn twice. The webhook claims the id (`inbound-<id>`, kept 48 hours) before the rate limit, the typing indicator and the buffer, and answers a repeat with `duplicate` without sending anything. The claim is released only when an exception escapes the handler, so the event can be redriven from the DLQ; a turn the user was told failed, or one that hits the Lambda timeout, keeps it. Without the table, or after a DynamoDB error writing the claim, the turn runs as before, with one WARNING per cold start for a missing table. No IAM change: the release deletes through `batch_writer`, which the webhook role's `BatchWriteItem` allows. A buffered flush redelivered by SQS is not covered.
+
 ### Changed
 
 - A pull request into `main` needs a sign-off on its head commit from a maintainer who did not write it, the required `merge-gate` check, before it merges, unless every file it adds, changes, renames or deletes is Markdown under `docs/` other than the threat model and the data flows, the admin console's `README.md` or Markdown under its `docs/`, a file under `tests/`, or one of `README.md`, `CHANGELOG.md`, `CONTRIBUTING.md`, `ROADMAP.md`, `CONTRIBUTORS.md` and `CODE_OF_CONDUCT.md`. A new file or directory anywhere else is gated, and so is a path among those that is an `AGENTS.md`, `AGENT.md`, `CLAUDE.md` or `GEMINI.md`, has a name that starts with a dot or a dash, or has a character other than an ASCII letter, a digit, `.`, `_`, `-` and `/`. `main` and release branches also require the pull request to be up to date with its base, an approval of its most recent push, and a merge commit.
