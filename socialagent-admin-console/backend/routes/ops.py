@@ -101,7 +101,7 @@ def handle_nuclear_reset(params, _body):
             _touch_lambda_environment(fn_name)
             results["lambdas_restarted"].append(suffix)
         except Exception:
-            continue
+            logger.warning("Nuclear reset did not restart %s", fn_name, exc_info=True)
 
     # 3. Restart AgentCore Runtime
     runtime_id = config.get("outputs", {}).get("runtime_id", "")
@@ -127,6 +127,9 @@ def _touch_lambda_environment(fn_name: str) -> None:
     return the variables (``Environment.Error``, e.g. a customer managed KMS key the
     console role cannot decrypt), writing back only the timestamp would delete them,
     so refuse and write nothing.
+
+    The write carries the RevisionId of the read, so it fails instead of
+    overwriting a change (a deploy) that landed between the two calls.
     """
     fn = lambda_client.get_function_configuration(FunctionName=fn_name)
     environment = fn.get("Environment", {})
@@ -134,8 +137,9 @@ def _touch_lambda_environment(fn_name: str) -> None:
         raise RuntimeError(f"Cannot read the environment of {fn_name}")
     env = dict(environment.get("Variables", {}))
     env["RESTART_TIMESTAMP"] = str(datetime.now(UTC))
+    revision = {"RevisionId": fn["RevisionId"]} if fn.get("RevisionId") else {}
     lambda_client.update_function_configuration(
-        FunctionName=fn_name, Environment={"Variables": env}
+        FunctionName=fn_name, Environment={"Variables": env}, **revision
     )
 
 

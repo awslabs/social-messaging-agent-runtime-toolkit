@@ -37,6 +37,18 @@ def test_restart_keeps_the_existing_variables(ops):
     assert "RESTART_TIMESTAMP" in sent
 
 
+def test_restart_writes_only_over_the_revision_it_read(ops):
+    module, lam = ops
+    lam.get_function_configuration.return_value = {
+        "RevisionId": "rev-1",
+        "Environment": {"Variables": {"A": "1"}},
+    }
+
+    module.handle_restart_lambda({"id": "bot-dev", "lambda_name": "webhook"}, {})
+
+    assert lam.update_function_configuration.call_args.kwargs["RevisionId"] == "rev-1"
+
+
 def test_restart_refuses_when_lambda_cannot_return_the_variables(ops):
     module, lam = ops
     lam.get_function_configuration.return_value = {
@@ -53,9 +65,15 @@ def test_restart_refuses_when_lambda_cannot_return_the_variables(ops):
 def test_nuclear_reset_skips_a_lambda_whose_variables_cannot_be_read(ops, monkeypatch):
     module, lam = ops
     monkeypatch.setattr(module, "_lambda_suffixes", lambda _config: ["webhook"])
+    monkeypatch.setattr(
+        module, "handle_delete_all_conversations", lambda *_: {"body": json.dumps({"deleted": 0})}
+    )
+    logger = MagicMock()
+    monkeypatch.setattr(module, "logger", logger)
     lam.get_function_configuration.return_value = {"Environment": {"Error": {"ErrorCode": "x"}}}
 
     resp = module.handle_nuclear_reset({"id": "bot-dev"}, {})
 
     assert json.loads(resp["body"])["lambdas_restarted"] == []
     lam.update_function_configuration.assert_not_called()
+    assert "dev-bot-webhook" in logger.warning.call_args.args
