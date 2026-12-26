@@ -5,7 +5,10 @@
 
 from __future__ import annotations
 
+import sys
 import tempfile
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from strands.session.file_session_manager import FileSessionManager
@@ -181,7 +184,10 @@ def test_file_manager_strips_tool_exchange_like_the_deployed_stack(
 
     assert restored == [
         {"role": "user", "content": [{"text": "hola"}]},
-        {"role": "assistant", "content": [{"text": "¿Cuál?"}]},
+        {
+            "role": "assistant",
+            "content": [{"text": "[WhatsApp attachment handled: buttons]\n¿Cuál?"}],
+        },
     ]
 
 
@@ -197,10 +203,6 @@ def test_create_session_manager_uses_replay_safe_file_manager(
 def test_agentcore_manager_filters_before_pagination(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from bedrock_agentcore.memory.integrations.strands import (
-        session_manager as session_manager_mod,
-    )
-
     reasoning = {"reasoningContent": {"reasoningText": {"text": "private"}}}
     stored = [
         _message([reasoning], message_id=0),
@@ -217,10 +219,14 @@ def test_agentcore_manager_filters_before_pagination(
             calls.append((limit, offset))
             return stored
 
-    monkeypatch.setattr(
-        session_manager_mod,
-        "AgentCoreMemorySessionManager",
-        FakeAgentCoreMemorySessionManager,
+    # Replace the module for this test only. Patching an attribute on the
+    # shared MagicMock can leave it deleted for subsequent file restores.
+    monkeypatch.setitem(
+        sys.modules,
+        "bedrock_agentcore.memory.integrations.strands.session_manager",
+        SimpleNamespace(
+            AgentCoreMemorySessionManager=FakeAgentCoreMemorySessionManager
+        ),
     )
     monkeypatch.setattr(
         socialagent_runtime, "_install_session_read_guard", lambda: None
@@ -325,7 +331,9 @@ def test_tool_only_assistant_turn_is_kept_as_the_text_the_user_saw() -> None:
     )
     (kept,) = strip_replay_unsafe([turn, result])
     assert kept.message["role"] == "assistant"
-    assert kept.message["content"] == [{"text": body}]
+    assert kept.message["content"] == [
+        {"text": f"[WhatsApp attachment handled: buttons]\n{body}"}
+    ]
 
 
 def test_restored_real_history_keeps_both_sides_and_alternates() -> None:
@@ -578,5 +586,90 @@ def test_tool_only_turn_with_a_successful_result_is_kept_as_its_text() -> None:
     kept = strip_replay_unsafe(history)
     assert [m.message["content"] for m in kept] == [
         [{"text": "hola"}],
-        [{"text": "¿Cuál?"}],
+        [{"text": "[WhatsApp attachment handled]\n¿Cuál?"}],
     ]
+
+
+@pytest.mark.parametrize(
+    ("input_content", "reply", "marker"),
+    [
+        ({"message_type": "location"}, [], "[WhatsApp attachment handled: location]"),
+        ({"message_type": ["location"]}, [], "[WhatsApp attachment handled]"),
+        (
+            {"message_type": "buttons", "body": "Choose an option"},
+            [],
+            "[WhatsApp attachment handled: buttons]\nChoose an option",
+        ),
+        (
+            {"message_type": "buttons", "body": "Choose an option"},
+            [{"text": "See above"}],
+            "[WhatsApp attachment handled: buttons]",
+        ),
+    ],
+)
+def test_restored_turn_records_successful_interactive_attachment(
+    input_content: dict, reply: list[dict], marker: str
+) -> None:
+    tool = {
+        "toolUse": {
+            "toolUseId": "interactive",
+            "name": "attach_interactive",
+            "input": input_content,
+        }
+    }
+    restored = strip_replay_unsafe(
+        [
+            _message([{"text": "Send an attachment"}], 0, role="user"),
+            _message([tool, *reply], 1),
+            _message(
+                [{"toolResult": {"toolUseId": "interactive", "status": "success"}}],
+                2,
+                role="user",
+            ),
+            _message([{"text": "Now do something else"}], 3, role="user"),
+        ]
+    )
+    assert [m.message["role"] for m in restored] == ["user", "assistant", "user"]
+    assert restored[1].message["content"] == [*reply, {"text": marker}]
+    assert restored[2].message["content"] == [{"text": "Now do something else"}]
+
+
+def test_restored_attachment_notes_match_successful_calls_in_order() -> None:
+    calls = [
+        {
+            "toolUse": {
+                "toolUseId": kind,
+                "name": "attach_interactive",
+                "input": {"message_type": kind},
+            }
+        }
+        for kind in ("location", "image", "link_button")
+    ]
+    results = [
+        {"toolResult": {"toolUseId": kind, "status": status}}
+        for kind, status in (
+            ("link_button", "success"),
+            ("image", "error"),
+            ("location", "success"),
+        )
+    ]
+    (turn,) = strip_replay_unsafe(
+        [_message(calls, 0), _message(results, 1, role="user")]
+    )
+    assert turn.message["content"] == [
+        {
+            "text": "[WhatsApp attachment handled: location]\n\n"
+            "[WhatsApp attachment handled: link_button]"
+        }
+    ]
+
+
+def test_personal_assistant_always_includes_attachment_history_rule() -> None:
+    root = Path(__file__).resolve().parents[1]
+    source = (root / "blueprints/personal-assistant/agent.py").read_text()
+    history_rule = next(
+        line for line in source.splitlines() if line.startswith("CONVERSATION HISTORY:")
+    )
+    assert "[WhatsApp attachment handled" in history_rule
+    assert "resend it only if the user asks" in history_rule
+    assert "never quote the note" in history_rule

@@ -65,7 +65,7 @@ FORMATTING RULES (WhatsApp, NOT standard markdown):
 If the user sends audio, you'll receive the transcription.
 If the user sends an image or document, acknowledge it.
 
-CONVERSATION HISTORY: earlier turns are restored as text only; the tool calls behind them are not shown. A past reply such as "done, I saved that" or "scheduled" was true when it was sent. Never conclude that an earlier action did not happen because its tool call is not in the history, and never apologize for actions you did take: check with the relevant tool if you need the current state, and answer from that.
+CONVERSATION HISTORY: earlier turns are restored as text only; the tool calls behind them are not shown. A past reply such as "done, I saved that" or "scheduled" was true when it was sent. Never conclude that an earlier action did not happen because its tool call is not in the history, and never apologize for actions you did take: check with the relevant tool if you need the current state, and answer from that. A note such as [WhatsApp attachment handled: location] means the assistant already handled that attachment in an earlier turn. Treat it as history, never quote the note, and resend it only if the user asks.
 
 Always respond in the user's language. Load a skill with `load_skill(name)` when you need detailed usage.
 
