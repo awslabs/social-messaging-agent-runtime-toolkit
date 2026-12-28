@@ -217,9 +217,23 @@ def aws(monkeypatch):
     calls.count.return_value = 0
     monkeypatch.setattr(rt_sched, "_count_user_schedules", calls.count)
     monkeypatch.setattr(rt_sched, "_schedule_exists", calls.exists)
-    monkeypatch.setattr(rt_sched, "_create_schedule", calls.create)
+    calls.create.side_effect = _op_answer
+    monkeypatch.setattr(rt_sched._notify, "_invoke_notification", calls.create)
     monkeypatch.setattr(rt_sched, "_scheduler_client", calls.client)
     return calls
+
+
+def _op_answer(payload: dict, invocation_type: str) -> dict:
+    """The notification Lambda's answer to a schedule op it accepts."""
+    body = {"statusCode": 200, "schedule_id": payload["data"]["schedule_id"]}
+    return {"Payload": MagicMock(read=lambda: json.dumps(body).encode())}
+
+
+def _op_request(aws) -> dict:
+    payload, invocation_type = aws.create.call_args.args
+    assert payload["operation"] == "schedule"
+    assert invocation_type == "RequestResponse"
+    return payload["data"]
 
 
 @pytest.mark.parametrize("scheduler_env", ["", None])
@@ -244,7 +258,11 @@ def test_the_agent_still_schedules_the_sends(monkeypatch, aws, operation) -> Non
     _runtime_config(monkeypatch, "", dev_mode=False)
     asyncio.run(rt_sched.schedule(operation, PHONE, 5, _SEND_DATA[operation]))
     aws.create.assert_called_once()
-    assert aws.create.call_args.args[2] == NOTIF
+    # The notification Lambda picks the target, itself on such a stack
+    # (test_schedule_op.py); the runtime asks for the send.
+    request = _op_request(aws)
+    assert request["operation"] == operation
+    assert request["data"] == _SEND_DATA[operation]
 
 
 @pytest.mark.parametrize("operation", SENDS)
@@ -253,11 +271,20 @@ def test_each_send_the_agent_schedules_runs_on_the_scheduler_lambda(
 ) -> None:
     _runtime_config(monkeypatch, SCHED, dev_mode=False)
     asyncio.run(rt_sched.schedule(operation, PHONE, 5, _SEND_DATA[operation]))
-    assert aws.create.call_args.args[2] == SCHED
+    request = _op_request(aws)
+    assert request["operation"] == operation
 
     provider = AsyncMock()
     handler = make_scheduler_handler(provider, AsyncMock(), {})
-    payload = json.loads(json.dumps(aws.create.call_args.args[4]))
+    # The Input the notification Lambda builds from the request and sends to
+    # the scheduler Lambda (test_schedule_op.py pins the two equal).
+    payload = {
+        "source": "socialagent",
+        "operation": request["operation"],
+        "data": {**request["data"], "phone": PHONE},
+        "schedule_id": request["schedule_id"],
+        "scheduled_time": rt_constants.SCHEDULED_TIME_ATTRIBUTE,
+    }
     assert handler(payload) == {"statusCode": 200, "body": "ok"}
     getattr(provider, operation).assert_awaited_once()
 

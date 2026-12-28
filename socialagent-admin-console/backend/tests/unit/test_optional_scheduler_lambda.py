@@ -8,8 +8,8 @@ The scheduler Lambda exists only when the project enables
 ``features.scheduler``; the default deploy has none. The console still probed
 ``<prefix>-scheduler`` on every stack, the probe failed on the missing
 function, and every default stack showed "degraded" with a hint to check its
-IAM role and KMS key. The Errors tab, log search, config update and nuclear
-reset all read or wrote the missing function as well.
+IAM role and KMS key. The Errors tab, log search and nuclear reset all read
+or wrote the missing function as well.
 """
 
 import json
@@ -106,20 +106,6 @@ def test_errors_tab_skips_the_missing_scheduler_log_group(monkeypatch):
 
     groups = {c.kwargs["logGroupName"] for c in logs.filter_log_events.call_args_list}
     assert groups == {f"/aws/lambda/{PREFIX}-{s}" for s in ("webhook", "notification", "event")}
-
-
-def test_config_update_reports_only_the_deployed_lambdas(monkeypatch):
-    from routes import stacks
-
-    lam = _lambda_client({f"{PREFIX}-{s}" for s in ("webhook", "notification", "event")})
-    monkeypatch.setattr(stacks, "lambda_client", lam)
-    monkeypatch.setattr(stacks, "_get_registry", lambda _id: _config(False))
-
-    resp = stacks.handle_update_config({"id": "bot-dev"}, {"environmentVariables": {"LOG_LEVEL": "DEBUG"}})
-
-    assert json.loads(resp["body"])["updated"] == [f"{PREFIX}-{s}" for s in ("webhook", "notification", "event")]
-    looked_up = {c.kwargs["FunctionName"] for c in lam.get_function_configuration.call_args_list}
-    assert f"{PREFIX}-scheduler" not in looked_up
 
 
 def test_nuclear_reset_does_not_restart_a_missing_scheduler(monkeypatch):

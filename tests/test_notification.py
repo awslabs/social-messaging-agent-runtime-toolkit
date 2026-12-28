@@ -8,6 +8,8 @@ Tests for notification handler and send_and_log helper.
 import asyncio
 from unittest.mock import AsyncMock, MagicMock
 
+import pytest
+
 from socialagent.handlers.common import send_and_log
 from socialagent.handlers.notification import make_notification_handler
 from socialagent.types import OutboundMessage
@@ -243,3 +245,85 @@ def test_an_unknown_direct_operation_stays_a_warning(caplog) -> None:
         handler({"source": "socialagent", "operation": "explode", "data": {}})
     [record] = caplog.records
     assert record.levelname == "WARNING"
+
+
+# ── a refused template is handled, not retried (#241) ─────────────────────────
+#
+# notify.send_template invokes this Lambda asynchronously, so a refusal that
+# escapes runs the event twice more, about 1 and 3 minutes later, then puts it
+# in the DLQ. Each run sends nothing but logs a traceback and counts in Errors.
+# A retry can run in another execution environment and, if its lookup is
+# throttled, fail open and send the template the first attempt refused. Lambda
+# does not retry a returned result, so the refusal is returned as a handled 4xx,
+# as an unknown operation is, and the provider's WARNING stays its trace.
+
+
+def test_a_refused_template_is_returned_as_a_handled_400_naming_the_template() -> None:
+    from socialagent.providers import TemplateNotApprovedError
+
+    provider, memory = _make_deps()
+    provider.send_template = AsyncMock(
+        side_effect=TemplateNotApprovedError(
+            "dev_shop_reminder_clean", "es_MX", "PENDING"
+        )
+    )
+    handler = make_notification_handler(provider, memory)
+    result = handler(
+        {
+            "operation": "send_template",
+            "data": {
+                "phone": "+15555550100",
+                "template_name": "dev_shop_reminder_clean",
+                "language": "es_MX",
+                # As the admin console sends it. Without this the handler never
+                # writes to memory, and the assertion below could not fail.
+                "log_to_memory": True,
+            },
+        }
+    )
+    assert result["statusCode"] == 400
+    body = result["body"]
+    assert "dev_shop_reminder_clean" in body
+    assert "es_MX" in body
+    assert "PENDING" in body
+    # Nothing was written to memory for a message that was not sent.
+    memory.log_assistant_message.assert_not_awaited()
+
+
+def test_a_refused_template_names_an_unlisted_template_as_not_on_the_account() -> None:
+    from socialagent.providers import TemplateNotApprovedError
+
+    provider, memory = _make_deps()
+    provider.send_template = AsyncMock(
+        side_effect=TemplateNotApprovedError("dev_shop_order_update", "en", "")
+    )
+    handler = make_notification_handler(provider, memory)
+    result = handler(
+        {
+            "operation": "send_template",
+            "data": {"phone": "+15555550100", "template_name": "dev_shop_order_update"},
+        }
+    )
+    assert result["statusCode"] == 400
+    assert "dev_shop_order_update" in result["body"]
+    # An empty status means the account does not list it; say so rather than print nothing.
+    assert "not on the WhatsApp Business Account" in result["body"]
+
+
+def test_other_send_failures_still_raise_for_lambda_to_retry() -> None:
+    """Only a refusal is final. A transient failure keeps Lambda's retries."""
+    provider, memory = _make_deps()
+    provider.send_template = AsyncMock(
+        side_effect=ConnectionError("social-messaging endpoint timed out")
+    )
+    handler = make_notification_handler(provider, memory)
+    with pytest.raises(ConnectionError):
+        handler(
+            {
+                "operation": "send_template",
+                "data": {
+                    "phone": "+15555550100",
+                    "template_name": "dev_shop_reminder_clean",
+                },
+            }
+        )

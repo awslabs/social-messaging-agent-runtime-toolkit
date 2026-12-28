@@ -15,6 +15,7 @@ Schedule limits: ScheduleLimitExceeded raised when the per-user cap is reached.
 from __future__ import annotations
 
 import asyncio
+import json
 import sys
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -28,6 +29,12 @@ if _AGENT_PATH not in sys.path:
 import config as config_mod  # noqa: E402
 import constants as constants_mod  # noqa: E402
 import scheduler as scheduler_mod  # noqa: E402
+
+
+def _schedule_op_answer(payload: dict, invocation_type: str) -> dict:
+    """The notification Lambda's 200 answer to a schedule op request."""
+    body = {"statusCode": 200, "schedule_id": payload["data"]["schedule_id"]}
+    return {"Payload": MagicMock(read=lambda: json.dumps(body).encode())}
 
 
 # =============================================================================
@@ -147,7 +154,11 @@ class TestScheduleLimits:
         with (
             patch.object(scheduler_mod, "_count_user_schedules", return_value=3),
             patch.object(scheduler_mod, "_schedule_exists", return_value=True),
-            patch.object(scheduler_mod, "_create_schedule") as mock_create,
+            patch.object(
+                scheduler_mod._notify,
+                "_invoke_notification",
+                side_effect=_schedule_op_answer,
+            ) as mock_create,
         ):
             result = asyncio.run(
                 scheduler_mod.schedule(
@@ -160,6 +171,9 @@ class TestScheduleLimits:
             )
             assert result
             mock_create.assert_called_once()
+            request = mock_create.call_args.args[0]
+            assert request["operation"] == "schedule"
+            assert request["data"]["schedule_id"] == "reminder-15551234567"
 
     def test_schedule_allows_when_under_limit(self, monkeypatch: pytest.MonkeyPatch):
         """When count is under limit, schedule creation proceeds."""
@@ -167,7 +181,11 @@ class TestScheduleLimits:
         monkeypatch.setattr(scheduler_mod, "config", self._make_config())
 
         with patch.object(scheduler_mod, "_count_user_schedules", return_value=2):
-            with patch.object(scheduler_mod, "_create_schedule") as mock_create:
+            with patch.object(
+                scheduler_mod._notify,
+                "_invoke_notification",
+                side_effect=_schedule_op_answer,
+            ) as mock_create:
                 result = asyncio.run(
                     scheduler_mod.schedule(
                         operation="reminder",
@@ -178,6 +196,9 @@ class TestScheduleLimits:
                 )
                 assert result  # returns schedule_id
                 mock_create.assert_called_once()
+                request = mock_create.call_args.args[0]
+                assert request["operation"] == "schedule"
+                assert request["data"]["schedule_id"] == result
 
     def test_count_user_schedules_filters_by_phone(
         self, monkeypatch: pytest.MonkeyPatch
@@ -237,7 +258,10 @@ class TestScheduleLimits:
         mock_client = MagicMock()
         mock_client.list_schedules.side_effect = RuntimeError("throttled")
 
-        with patch.object(scheduler_mod, "_scheduler_client", return_value=mock_client):
+        with (
+            patch.object(scheduler_mod, "_scheduler_client", return_value=mock_client),
+            patch.object(scheduler_mod._notify, "_invoke_notification") as mock_invoke,
+        ):
             with pytest.raises(scheduler_mod.ScheduleLimitExceeded):
                 asyncio.run(
                     scheduler_mod.schedule(
@@ -247,8 +271,7 @@ class TestScheduleLimits:
                         data={"message": "test"},
                     )
                 )
-        mock_client.create_schedule.assert_not_called()
-        mock_client.update_schedule.assert_not_called()
+        mock_invoke.assert_not_called()
 
     def test_dev_mode_bypasses_limit_check(self, monkeypatch: pytest.MonkeyPatch):
         """In dev mode, schedules execute immediately without limit checks."""

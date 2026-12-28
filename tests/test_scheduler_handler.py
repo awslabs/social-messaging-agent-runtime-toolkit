@@ -344,10 +344,11 @@ def test_custom_operation_receives_schedule_id_from_event(provider, memory_write
     assert called["event"]["schedule_id"] == "abc123-task"
 
 
-def test_custom_operation_does_not_clobber_existing_schedule_id(
+def test_a_schedule_id_inside_data_does_not_replace_the_real_one(
     provider, memory_writer
 ):
-    """If data already carries a schedule_id (shouldn't happen, but safety), don't overwrite."""
+    """The top-level schedule_id is the one the schedule was created with; a
+    ``schedule_id`` key its data carries does not reach the handler."""
     called = {}
 
     async def on_task(event: dict, ctx: EventContext) -> None:
@@ -357,13 +358,16 @@ def test_custom_operation_does_not_clobber_existing_schedule_id(
     result = handler(
         {
             "operation": "invoke_agent",
-            "schedule_id": "top-level",
-            "data": {"phone": "+525555550100", "schedule_id": "data-level"},
+            "schedule_id": "525555550100-invoke_agent-abcd1234",
+            "data": {
+                "phone": "+525555550100",
+                "prompt": "hello",
+                "schedule_id": "15555550100-invoke_agent-abcd1234",
+            },
         }
     )
     assert result["statusCode"] == 200
-    # data.setdefault should NOT overwrite:
-    assert called["event"]["schedule_id"] == "data-level"
+    assert called["event"]["schedule_id"] == "525555550100-invoke_agent-abcd1234"
 
 
 def test_unknown_operation_returns_400(provider, memory_writer):

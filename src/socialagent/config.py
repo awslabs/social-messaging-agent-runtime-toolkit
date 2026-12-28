@@ -168,3 +168,51 @@ class SocialAgentConfig:
     def media_prefix(self) -> str:
         """Key prefix beneath which this stack owns objects on a shared bucket."""
         return self._media_prefix
+
+
+@dataclass(frozen=True)
+class GrantConfig:
+    """The recipient grant key, the one setting socialagent.grants needs.
+
+    Kept apart from SocialAgentConfig because the Lambdas that mint grants
+    call invoke_runtime without a config, and a project-owned handler calls it
+    too; reading the key here keeps every env read in this module.
+    """
+
+    key_arn: str = ""
+
+    @classmethod
+    def from_env(cls) -> GrantConfig:
+        return cls(key_arn=os.environ.get("RECIPIENT_GRANT_KEY_ARN", ""))
+
+
+# The schedules one user may hold, as the agent runtime caps them
+# (MAX_SCHEDULES_PER_USER in packages/socialagent-runtime/constants.py).
+DEFAULT_MAX_SCHEDULES_PER_USER = 10
+
+
+@dataclass(frozen=True)
+class ScheduleOpConfig:
+    """What the notification Lambda's ``schedule`` op creates schedules with.
+
+    ``scheduler_lambda_arn`` is empty on a stack without the scheduler Lambda
+    (Terraform sets the variable empty), and the op then targets the
+    notification function itself.
+    """
+
+    scheduler_lambda_arn: str = ""
+    scheduler_role_arn: str = ""
+    scheduler_prefix: str = ""
+    max_schedules_per_user: int = DEFAULT_MAX_SCHEDULES_PER_USER
+
+    @classmethod
+    def from_env(cls) -> ScheduleOpConfig:
+        return cls(
+            scheduler_lambda_arn=os.environ.get("SCHEDULER_LAMBDA_ARN", ""),
+            scheduler_role_arn=os.environ.get("SCHEDULER_ROLE_ARN", ""),
+            scheduler_prefix=os.environ.get("SCHEDULER_PREFIX", ""),
+            max_schedules_per_user=int(
+                os.environ.get("SOCIALAGENT_MAX_SCHEDULES_PER_USER")
+                or DEFAULT_MAX_SCHEDULES_PER_USER
+            ),
+        )

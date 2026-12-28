@@ -114,6 +114,23 @@ variable "scheduler_role_arn" {
   default = ""
 }
 
+variable "recipient_grant_key_arn" {
+  description = "ARN of the stack's KMS key for recipient grants. The webhook and the scheduler Lambda mint with it (so can a project event handler that starts an agent turn), and the notification Lambda verifies."
+  type        = string
+}
+
+variable "scheduler_lambda_arn_for_ops" {
+  description = "Target of the schedules the notification Lambda's schedule op creates: the scheduler Lambda's ARN, empty without one. Built in the root, as the runtime's SCHEDULER_LAMBDA_ARN is: local.scheduler_lambda_arn reads the notification function's own ARN, which its environment cannot."
+  type        = string
+  default     = ""
+}
+
+variable "max_schedules_per_user" {
+  description = "The schedule op's per-user cap, agent.environment.SOCIALAGENT_MAX_SCHEDULES_PER_USER. Empty keeps the notification Lambda's own default."
+  type        = string
+  default     = ""
+}
+
 variable "template_prefix" {
   type    = string
   default = ""
@@ -246,6 +263,14 @@ variable "log_level" {
 locals {
   prefix = "${var.environment}-${var.project_name}"
 
+  # The function names, known at plan: the log groups below are created from
+  # them before the functions, and each role in modules/iam may write only to
+  # its own functions' groups.
+  function_names = concat(
+    ["${local.prefix}-webhook", "${local.prefix}-notification", "${local.prefix}-event"],
+    var.enable_scheduler_lambda ? ["${local.prefix}-scheduler"] : [],
+  )
+
   # Target of EventContext.schedule in the event and scheduler Lambdas; empty
   # without a scheduler Lambda, and the SDK then targets the notification one.
   # Built from the notification Lambda's ARN (same partition, region and
@@ -272,6 +297,10 @@ locals {
       CONVERSATION_LOGS_BUCKET = var.conversation_logs_bucket
       LOG_LEVEL                = var.log_level
       OUTBOUND_GAP_SECONDS     = tostring(var.outbound_gap_seconds)
+      # Every Lambda here mints or verifies recipient grants: the webhook and
+      # the scheduler Lambda mint, as can a project event handler that starts
+      # an agent turn, and the notification Lambda verifies.
+      RECIPIENT_GRANT_KEY_ARN = var.recipient_grant_key_arn
     },
     var.error_msg_throttle != "" ? { ERROR_MSG_THROTTLE = var.error_msg_throttle } : {},
     var.error_msg_validation != "" ? { ERROR_MSG_VALIDATION = var.error_msg_validation } : {},
@@ -282,6 +311,20 @@ locals {
 
 data "aws_region" "current" {}
 data "aws_caller_identity" "current" {}
+
+# =============================================================================
+# LOG GROUPS
+# =============================================================================
+
+# Created before the functions (each function depends on them), so Lambda finds
+# its group with this retention and the roles need no logs:CreateLogGroup.
+# modules/monitoring attaches the data protection policies to these groups and
+# gives the runtime's group the same retention.
+resource "aws_cloudwatch_log_group" "lambda_logs" {
+  for_each          = toset(local.function_names)
+  name              = "/aws/lambda/${each.value}"
+  retention_in_days = 30
+}
 
 # =============================================================================
 # DEAD LETTER QUEUES
@@ -352,6 +395,8 @@ resource "aws_lambda_function" "webhook" {
 
   tracing_config { mode = "Active" }
   dead_letter_config { target_arn = aws_sqs_queue.webhook_dlq.arn }
+
+  depends_on = [aws_cloudwatch_log_group.lambda_logs]
 }
 
 # SNS → webhook Lambda subscription
@@ -450,12 +495,40 @@ resource "aws_lambda_function" "notification" {
   source_code_hash = var.notification_zip_hash
   layers           = [var.layer_arn]
 
+  # publish stays false: the runtime alias names $LATEST, and the stack uses
+  # no numbered version.
+
   environment {
-    variables = local.common_env
+    # The schedule op creates the agent's schedules with the stack's
+    # schedule prefix and target and the scheduler role.
+    variables = merge(
+      local.common_env,
+      {
+        SCHEDULER_LAMBDA_ARN = var.scheduler_lambda_arn_for_ops
+        SCHEDULER_ROLE_ARN   = var.scheduler_role_arn
+        SCHEDULER_PREFIX     = local.prefix
+      },
+      var.max_schedules_per_user != "" ? { SOCIALAGENT_MAX_SCHEDULES_PER_USER = var.max_schedules_per_user } : {},
+    )
   }
 
   tracing_config { mode = "Active" }
   dead_letter_config { target_arn = aws_sqs_queue.notification_dlq.arn }
+
+  depends_on = [aws_cloudwatch_log_group.lambda_logs]
+}
+
+# The agent runtime invokes the notification Lambda only through this alias
+# (modules/iam), and the handler tells a qualified invoke, this alias or any other
+# qualifier, by the qualifier in its invoked ARN: there each send needs a valid
+# grant. EventBridge and the
+# console keep invoking the function unqualified. An invoke of this alias is
+# authorized against the function's :$LATEST ARN, so the runtime role's Deny
+# names the function unqualified only.
+resource "aws_lambda_alias" "notification_runtime" {
+  name             = "runtime"
+  function_name    = aws_lambda_function.notification.function_name
+  function_version = "$LATEST"
 }
 
 # =============================================================================
@@ -485,6 +558,8 @@ resource "aws_lambda_function" "event" {
 
   tracing_config { mode = "Active" }
   dead_letter_config { target_arn = aws_sqs_queue.event_dlq.arn }
+
+  depends_on = [aws_cloudwatch_log_group.lambda_logs]
 }
 
 # =============================================================================
@@ -521,6 +596,8 @@ resource "aws_lambda_function" "scheduler" {
 
   tracing_config { mode = "Active" }
   dead_letter_config { target_arn = aws_sqs_queue.scheduler_dlq[0].arn }
+
+  depends_on = [aws_cloudwatch_log_group.lambda_logs]
 }
 
 # EventBridge Scheduler invokes the scheduler Lambda asynchronously, and Lambda
@@ -562,12 +639,39 @@ output "notification_function_name" {
   value = aws_lambda_function.notification.function_name
 }
 
+output "notification_runtime_alias" {
+  value = {
+    name             = aws_lambda_alias.notification_runtime.name
+    function_name    = aws_lambda_alias.notification_runtime.function_name
+    function_version = aws_lambda_alias.notification_runtime.function_version
+  }
+}
+
+# The environment of each function, for the root's plan tests
+# (tftest/recipient_grant_infra.tftest.hcl).
+output "environment_variables" {
+  value = merge(
+    {
+      webhook      = aws_lambda_function.webhook.environment[0].variables
+      notification = aws_lambda_function.notification.environment[0].variables
+      event        = aws_lambda_function.event.environment[0].variables
+    },
+    var.enable_scheduler_lambda ? { scheduler = aws_lambda_function.scheduler[0].environment[0].variables } : {},
+  )
+}
+
 output "event_arn" {
   value = aws_lambda_function.event.arn
 }
 
 output "event_function_name" {
   value = aws_lambda_function.event.function_name
+}
+
+# By function name; modules/monitoring attaches the data protection policies to
+# these, so they wait for the groups.
+output "log_group_names" {
+  value = { for function_name, group in aws_cloudwatch_log_group.lambda_logs : function_name => group.name }
 }
 
 output "all_function_names" {

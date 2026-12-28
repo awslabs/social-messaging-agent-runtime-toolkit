@@ -38,7 +38,7 @@ def checkout(tmp_path: Path) -> tuple[Path, Path]:
 
 def test_parses_every_variable_and_the_required_ones():
     variables = terraform_variables(REAL_TF)
-    assert len(variables) == 63
+    assert len(variables) == 65
     required = {n for n, req in variables.items() if req}
     assert required == {
         "project_name",
@@ -104,6 +104,20 @@ def test_first_class_sections_map_to_their_variables(checkout):
     assert out["templates_path"] == "../projects/my-bot/templates.yaml"
     assert out["error_msg_generic"] == "Disculpa."
     assert out["enable_state_table"] is True
+
+
+def test_waba_id_reaches_the_tfvars(checkout):
+    # The template sync role manages templates on this WABA only.
+    project, tf = checkout
+    cfg = {
+        **_BASE,
+        "whatsapp": {
+            "phone_number_id": "phone-number-id-0123456789abcdef",
+            "waba_id": "waba-0123456789abcdef",
+        },
+    }
+    out = generate(cfg, project, tf)
+    assert out["waba_id"] == "waba-0123456789abcdef"
 
 
 def test_secrets_are_names_only(checkout):

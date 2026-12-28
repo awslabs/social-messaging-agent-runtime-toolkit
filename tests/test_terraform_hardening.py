@@ -337,9 +337,14 @@ def test_notification_role_can_read_every_agent_media_root():
     agent_roots = set(_hcl_list((IAM / "main.tf").read_text(), "agent_media_roots"))
     tf = _code((IAM / "tool-roles.tf").read_text())
     _, statement = _statement(tf, "MediaUploadSourceRead")
-    loop = re.search(r"for root in \[([^\]]*)\]", statement)
-    assert loop, "MediaUploadSourceRead no longer iterates a root list"
-    readable = set(re.findall(r'"([^"]+)"', loop.group(1)))
+    loop = re.search(r"for root in (?:\[([^\]]*)\]|local\.(\w+))\s*:", statement)
+    assert loop, "MediaUploadSourceRead does not iterate a root list"
+    literal, local_name = loop.groups()
+    readable = set(
+        re.findall(r'"([^"]+)"', literal)
+        if literal is not None
+        else _hcl_list((IAM / "main.tf").read_text(), local_name)
+    )
 
     assert agent_roots <= readable, (
         f"the notification role cannot read {sorted(agent_roots - readable)}, "
@@ -2975,12 +2980,17 @@ def test_runtime_log_group_keeps_its_events_as_long_as_the_lambda_groups():
 
     AgentCore creates the group with no retention, so without the step every
     event the runtime writes there is kept for good. The steps run again when
-    the group's name (a new runtime) or the retention changes.
+    the group's name (a new runtime) or the retention changes. The Lambda
+    groups are declared in modules/lambdas, so this holds their value equal.
     """
     tf = _code(MONITORING.read_text())
-    assert _assigned(_block(tf, "locals {"), "log_retention_days") == "30"
-    lambda_groups = _block(tf, 'resource "aws_cloudwatch_log_group" "lambda_logs"')
-    assert _assigned(lambda_groups, "retention_in_days") == "local.log_retention_days"
+    days = _assigned(_block(tf, "locals {"), "log_retention_days")
+    assert days == "30"
+    lambda_groups = _block(
+        _code((INFRA / "modules" / "lambdas" / "main.tf").read_text()),
+        'resource "aws_cloudwatch_log_group" "lambda_logs"',
+    )
+    assert _assigned(lambda_groups, "retention_in_days") == days
 
     create = _runtime_log_step(tf, _RUNTIME_LOG_GROUP_STEP)
     retention = _runtime_log_step(tf, _RUNTIME_LOG_RETENTION_STEP)
@@ -3090,8 +3100,8 @@ def test_runtime_log_group_policy_follows_the_pii_switch_and_waits_for_the_group
     the group unmasked too.
 
     Only modules/monitoring puts a data protection policy or a retention on a
-    log group by hand, so a change to the Lambda groups' policy or retention
-    reaches the runtime's.
+    log group by hand, so a change to the Lambda groups' policy reaches the
+    runtime's; their retention is held equal by the test above.
     """
     tf = _code(MONITORING.read_text())
     policy = _block(tf, _RUNTIME_POLICY_HEADER)
@@ -3715,10 +3725,538 @@ def test_admin_console_reads_only_api_keys_and_usage_plans():
     )
 
 
+def _statements(block: str) -> list[str]:
+    """Every policy statement in *block* that has a Sid, braces included."""
+    return [
+        _statement(block, sid)[1] for sid in re.findall(r'Sid\s*=\s*"([^"]+)"', block)
+    ]
+
+
 def test_runtime_role_has_no_social_messaging_actions():
     """Agent-side code sends through the notification Lambda (ADR-0010); IAM, not
-    only the layering tests, keeps the runtime from calling EUM Social itself."""
+    only the layering tests, keeps the runtime from calling EUM Social itself:
+    no Allow names it, and one Deny covers it even if a project adds one."""
+    main = (IAM / "main.tf").read_text()
+    denies = []
+    for name in ("agentcore_platform", "agentcore_custom"):
+        block = _block(main, f'resource "aws_iam_role_policy" "{name}"')
+        for statement in _statements(block):
+            if "social-messaging:" not in statement:
+                continue
+            assert _assigned(statement, "Effect") == '"Deny"', (name, statement)
+            denies.append(statement)
+    assert len(denies) == 1, denies
+    assert _assigned(denies[0], "Action") == '["social-messaging:*"]'
+    assert _assigned(denies[0], "Resource") == '"*"'
+
+
+def test_runtime_role_names_match_runtime_module():
+    """The image repository and the agent-code bucket are named in
+    modules/runtime and granted by name here; a rename on one side alone would
+    deny image pulls or code reads with every plan test still green."""
+    runtime = INFRA / "modules" / "runtime"
+    iam = (IAM / "main.tf").read_text()
+    prefix = '"${var.environment}-${var.project_name}"'
+    assert _assigned(_block(iam, "locals"), "prefix") == prefix
+    assert (
+        _assigned(_block((runtime / "main.tf").read_text(), "locals"), "prefix")
+        == prefix
+    )
+
+    repo = _block((runtime / "main.tf").read_text(), 'resource "aws_ecr_repository"')
+    assert _assigned(repo, "name") == '"${local.prefix}-agent"'
+    _gate, ecr = _statement(iam, "ECRImageAccess")
+    assert _assigned(ecr, "Resource").endswith(':repository/${local.prefix}-agent"')
+
+    bucket = _block(
+        (runtime / "codebuild.tf").read_text(), 'resource "aws_s3_bucket" "agent_code"'
+    )
+    name = _assigned(bucket, "bucket").strip('"')
+    assert (
+        name
+        == "${local.prefix}-agent-code-${data.aws_caller_identity.current.account_id}"
+    )
+    _gate, code = _statement(iam, "S3AgentCodeAccess")
+    assert re.findall(r'"arn:aws:s3:::([^"]+)"', code) == [name, f"{name}/*"]
+
+
+def test_runtime_lambda_deny_covers_every_stack_function():
+    """Every Lambda a SMART stack or its admin console creates is one the
+    runtime's Deny names, so a project's broad Allow cannot reach it: each
+    unqualified and with every qualifier, and the notification Lambda
+    unqualified only, the one invocation where a send needs no grant. An invoke
+    through its ``runtime`` alias, which names ``$LATEST``, is authorized
+    against the ``:$LATEST`` ARN, so a Deny there or at ``:*`` refuses the alias
+    too. The runtime's Allow names only that alias."""
+    iam = (IAM / "main.tf").read_text()
+    locals_block = _block(iam, "locals")
+    match = re.search(r"for name in \[([^\]]*)\]", locals_block)
+    assert match, "no function name list in modules/iam locals"
+    denied = re.findall(r'"([^"]+)"', match.group(1))
+    sources = list((INFRA / "modules").rglob("*.tf")) + list(
+        (REPO_ROOT / "socialagent-admin-console" / "infra-terraform").rglob("*.tf")
+    )
+    found = []
+    for path in sources:
+        if ".terraform" in path.parts:
+            continue
+        text = path.read_text()
+        for header in re.findall(r'resource "aws_lambda_function" "[^"]+"', text):
+            function_name = _assigned(_block(text, header), "function_name")
+            suffix = re.fullmatch(r'"\$\{local\.prefix\}-([a-z-]+)"', function_name)
+            assert suffix, (path, function_name)
+            found.append(suffix.group(1))
+    assert "notification" in found and "webhook" in found and "api" in found, found
+    assert sorted(set(found) - {"notification"}) == sorted(denied), (found, denied)
+    account = "${data.aws_caller_identity.current.account_id}"
+    notification = re.findall(
+        r'"arn:aws:lambda:\*:[^"]*:function:\$\{env\}-\*-notification[^"]*"',
+        locals_block,
+    )
+    unqualified = f'"arn:aws:lambda:*:{account}:function:${{env}}-*-notification"'
+    assert unqualified in notification, (
+        "The runtime must not invoke a notification function unqualified, where "
+        "a send needs no grant.",
+        notification,
+    )
+    assert [arn for arn in notification if arn != unqualified] == [], (
+        "The runtime's Deny must not name a notification function at $LATEST or "
+        "at any qualifier: an invoke through the runtime alias, which names "
+        "$LATEST, is authorized against the :$LATEST ARN, so such a Deny refuses "
+        "the alias and every direct send, upload and schedule request with it.",
+        notification,
+    )
+    _gate, allow = _statement(iam, "InvokeNotificationLambda")
+    assert _assigned(allow, "Resource") == "local.notification_runtime_alias_arn"
+    assert _assigned(locals_block, "notification_runtime_alias_arn").endswith(
+        ':function:${local.prefix}-notification:runtime"'
+    )
+
+
+def test_notification_function_publishes_no_version():
+    """The runtime alias names ``$LATEST``, so the notification function
+    publishes no numbered version and the alias runs each deploy's code. The
+    runtime's Deny therefore names the function unqualified only (see
+    test_runtime_lambda_deny_covers_every_stack_function): the alias, with its
+    grant check, is the one qualifier the runtime's Allow names."""
+    module = _code((INFRA / "modules" / "lambdas" / "main.tf").read_text())
+    function = _block(module, 'resource "aws_lambda_function" "notification"')
+    assert not re.search(r"^\s*publish\s*=", function, re.M)
+    alias = _block(module, 'resource "aws_lambda_alias" "notification_runtime"')
+    assert _assigned(alias, "name") == '"runtime"'
+    assert _assigned(alias, "function_version") == '"$LATEST"'
+
+
+def test_only_the_lambda_roles_that_mint_or_verify_name_the_grant_key():
+    """The webhook and the event handler role (the scheduler Lambda's) mint
+    recipient grants and the notification role verifies them, each only with
+    the recipient-grant encryption context; the runtime role names the key only
+    in its Deny, and no other policy names it."""
+    context = '"kms:EncryptionContext:socialagent:purpose" = "recipient-grant"'
+    named = {}
+    for path in sorted(IAM.glob("*.tf")):
+        text = _code(path.read_text())
+        for name in re.findall(r'resource "aws_iam_role_policy" "([^"]+)"', text):
+            block = _block(text, f'resource "aws_iam_role_policy" "{name}"')
+            statements = [
+                statement
+                for statement in _statements(block)
+                if "var.recipient_grant_key_arn" in statement
+            ]
+            if statements:
+                named[name] = sorted(
+                    (_assigned(s, "Effect"), _assigned(s, "Action")) for s in statements
+                )
+            for statement in statements:
+                if _assigned(statement, "Effect") == '"Allow"':
+                    assert context in statement, (name, statement)
+    assert named == {
+        "lambda_custom": [('"Allow"', '["kms:Encrypt"]')],
+        "event_handler": [('"Allow"', '["kms:Encrypt"]')],
+        "notification_service": [('"Allow"', '["kms:Decrypt"]')],
+        "agentcore_platform": [('"Deny"', '["kms:*"]')],
+    }, named
+
+
+def test_runtime_role_allows_no_keyless_state_calls():
+    """Scan, PartiQL and ConditionCheckItem stay ungranted on the runtime role,
+    so the only DynamoDB calls it can make are the keyed ones its state Denies
+    check."""
     main = (IAM / "main.tf").read_text()
     for name in ("agentcore_platform", "agentcore_custom"):
         block = _block(main, f'resource "aws_iam_role_policy" "{name}"')
-        assert "social-messaging:" not in block, name
+        for statement in _statements(block):
+            if _assigned(statement, "Effect") != '"Allow"':
+                continue
+            actions = re.search(r"Action\s*=\s*\[([^\]]*)\]", statement)
+            assert actions, (name, statement)
+            for action in re.findall(r'"(dynamodb:[A-Za-z*]+)"', actions.group(1)):
+                assert action in {
+                    "dynamodb:GetItem",
+                    "dynamodb:PutItem",
+                    "dynamodb:DeleteItem",
+                    "dynamodb:UpdateItem",
+                    "dynamodb:Query",
+                    "dynamodb:BatchWriteItem",
+                }, (name, action)
+
+
+# The data-plane call each Memory API the SDK makes needs, by botocore method.
+_MEMORY_OPS_TO_ACTIONS = {
+    "list_events": "bedrock-agentcore:ListEvents",
+    "create_event": "bedrock-agentcore:CreateEvent",
+    "get_event": "bedrock-agentcore:GetEvent",
+    "delete_event": "bedrock-agentcore:DeleteEvent",
+    "retrieve_memory_records": "bedrock-agentcore:RetrieveMemoryRecords",
+}
+
+
+def _sdk_memory_ops() -> set[str]:
+    """The botocore operations the runtime's Memory paths reach in the SDK.
+
+    Starts from the MemoryClient methods socialagent_runtime calls and from the
+    Strands session manager, and follows each MemoryClient wrapper one level into
+    bedrock_agentcore/memory/client.py. A control-plane call on those paths
+    fails, since the runtime role grants none."""
+    # Read from the installed distribution, not imported: the test suite stubs
+    # bedrock_agentcore.memory in sys.modules.
+    from importlib.metadata import distribution
+
+    sdk = distribution("bedrock-agentcore")
+    client_src = Path(sdk.locate_file("bedrock_agentcore/memory/client.py")).read_text()
+    manager_src = Path(
+        sdk.locate_file(
+            "bedrock_agentcore/memory/integrations/strands/session_manager.py"
+        )
+    ).read_text()
+    runtime_src = (
+        REPO_ROOT / "packages" / "socialagent-runtime" / "__init__.py"
+    ).read_text()
+
+    def wrapper_ops(method: str) -> set[str]:
+        body = re.search(rf"\n    def {method}\(.*?(?=\n    def |\Z)", client_src, re.S)
+        assert body, f"MemoryClient.{method} not found"
+        assert "gmcp_client." not in body.group(0), (
+            f"MemoryClient.{method} calls the control plane"
+        )
+        return set(re.findall(r"self\.gmdp_client\.(\w+)\(", body.group(0)))
+
+    wrappers = set(re.findall(r"self\._client\.(\w+)\(", runtime_src))
+    wrappers |= set(re.findall(r"self\.memory_client\.(\w+)\(", manager_src)) - {
+        "gmdp_client",
+        "gmcp_client",
+    }
+    ops = set(re.findall(r"\.gmdp_client\.(\w+)\(", manager_src))
+    for method in sorted(wrappers):
+        ops |= wrapper_ops(method)
+    assert not re.findall(r"\.gmcp_client\.(\w+)\(", manager_src), (
+        "session manager calls the control plane"
+    )
+    return ops
+
+
+def test_memory_access_covers_sdk_memory_calls():
+    """MemoryAccess grants every Memory call the runtime's SDK paths make, so
+    the role needs no bedrock-agentcore wildcard. Runs against the SDK in
+    uv.lock; the image installs the newest 1.x."""
+    ops = _sdk_memory_ops()
+    unknown = ops - set(_MEMORY_OPS_TO_ACTIONS)
+    assert not unknown, f"map these Memory operations to IAM actions: {sorted(unknown)}"
+    _gate, memory = _statement((IAM / "main.tf").read_text(), "MemoryAccess")
+    granted = set(re.findall(r'"(bedrock-agentcore:\w+)"', memory))
+    missing = {_MEMORY_OPS_TO_ACTIONS[op] for op in ops} - granted
+    assert not missing, f"MemoryAccess lacks {sorted(missing)}"
+
+
+def test_lambda_memory_calls_are_create_event_only():
+    """The webhook role grants Memory CreateEvent only, so no code the Lambdas
+    run (the layer and the blueprints' handlers) may call another Memory API."""
+    import ast
+
+    sources = sorted((REPO_ROOT / "src" / "socialagent").rglob("*.py"))
+    sources += sorted((REPO_ROOT / "blueprints").glob("*/handlers/**/*.py"))
+    others = set(_MEMORY_OPS_TO_ACTIONS) - {"create_event"}
+    calls: dict[str, list[str]] = {}
+    for path in sources:
+        for node in ast.walk(ast.parse(path.read_text(), str(path))):
+            # Attribute references, not only calls: writer.py hands
+            # create_event to its retry helper.
+            if isinstance(node, ast.Attribute):
+                calls.setdefault(node.attr, []).append(
+                    f"{path.relative_to(REPO_ROOT)}:{node.lineno}"
+                )
+    assert calls.get("create_event"), "the scan found no create_event call"
+    found = {op: calls[op] for op in sorted(others) if op in calls}
+    assert not found, f"the webhook role lacks these Memory calls: {found}"
+
+
+def test_runtime_name_has_no_hyphen():
+    """stack_runtime_arns is the runtime name followed by "-*", the generated
+    id. That matches only this stack's runtime while the name has no "-"."""
+    runtime_main = (INFRA / "modules" / "runtime" / "main.tf").read_text()
+    codebuild = (INFRA / "modules" / "runtime" / "codebuild.tf").read_text()
+    prefix = _assigned(runtime_main, "prefix_underscore")
+    name = _assigned(codebuild, "agent_runtime_name")
+    assert name == '"${local.prefix_underscore}_runtime"', name
+    replaced = 'replace(var.project_name, "-", "_")'
+    assert replaced in prefix, prefix
+    assert "-" not in prefix.replace(replaced, "") + name, (prefix, name)
+
+
+def test_lambda_dlq_grants_match_dead_letter_targets():
+    """Each Lambda role may send only to the DLQs its functions name in
+    dead_letter_config, by exact queue name."""
+    lambdas = (INFRA / "modules" / "lambdas" / "main.tf").read_text()
+    policies = {
+        "webhook_role_arn": _block(
+            (IAM / "main.tf").read_text(),
+            'resource "aws_iam_role_policy" "lambda_custom"',
+        ),
+        "notification_role_arn": _block(
+            (IAM / "tool-roles.tf").read_text(),
+            'resource "aws_iam_role_policy" "notification_service"',
+        ),
+        "event_role_arn": _block(
+            (IAM / "tool-roles.tf").read_text(),
+            'resource "aws_iam_role_policy" "event_handler"',
+        ),
+    }
+    queue_names = {
+        label: _assigned(_balanced(lambdas, lambdas.index("{", m.end())), "name")
+        for m in re.finditer(r'resource "aws_sqs_queue" "(\w+)"', lambdas)
+        for label in [m.group(1)]
+    }
+    expected: dict[str, set[str]] = {role: set() for role in policies}
+    for m in re.finditer(r'resource "aws_lambda_function" "\w+"', lambdas):
+        fn = _balanced(lambdas, lambdas.index("{", m.end()))
+        role = re.search(r"role\s*=\s*var\.(\w+)", fn).group(1)
+        target = re.search(
+            r"dead_letter_config\s*\{\s*target_arn\s*=\s*aws_sqs_queue\.(\w+)", fn
+        )
+        assert target, f"{m.group(0)} has no dead_letter_config"
+        expected[role].add(
+            queue_names[target.group(1)].strip('"').split("${local.prefix}", 1)[1]
+        )
+    for role, policy in policies.items():
+        _gate, statement = _statement(policy, "DLQSendMessage")
+        granted = set(re.findall(r":\$\{local\.prefix\}([\w-]+)\"", statement))
+        assert granted == expected[role], (role, granted, expected[role])
+        assert "*" not in statement, (role, statement)
+
+
+def test_the_stack_denies_policy_is_attached_to_the_runtime_role():
+    """The Denies of direct schedules, passed roles, SNS publishes and changes to
+    the stack's Lambdas and roles sit in a managed policy, so the attachment is
+    what makes them apply: a plan test cannot see an attachment that is gone."""
+    main = _code((IAM / "main.tf").read_text())
+    attachment = _block(
+        main, 'resource "aws_iam_role_policy_attachment" "agentcore_stack_denies"'
+    )
+    assert _assigned(attachment, "role") == "aws_iam_role.agentcore_runtime.name"
+    assert (
+        _assigned(attachment, "policy_arn")
+        == "aws_iam_policy.agentcore_stack_denies.arn"
+    )
+
+
+def test_smart_environments_cover_every_root_validation():
+    """The runtime role's Denies match ``<env>-*`` names for each environment in
+    ``smart_environments``. An environment a root accepts and the list lacks is
+    one whose functions, roles and topics the Denies do not cover: the admin
+    console's root accepts staging, which the stack's root does not."""
+    listed = set(_hcl_list(_code((IAM / "main.tf").read_text()), "smart_environments"))
+    accepted = set()
+    for path in (
+        INFRA / "variables.tf",
+        REPO_ROOT / "socialagent-admin-console" / "infra-terraform" / "variables.tf",
+    ):
+        block = _block(path.read_text(), 'variable "environment"')
+        match = re.search(r"contains\(\[([^\]]*)\],\s*var\.environment\)", block)
+        assert match, path
+        accepted |= set(re.findall(r'"([^"]+)"', match.group(1)))
+    assert listed == accepted, (listed, accepted)
+
+
+def test_schedule_cap_lease_outlasts_the_notification_timeout():
+    """A request that runs to the function's timeout still holds the user's cap
+    lease: a shorter lease would expire under it and let a second request count
+    and create beside it."""
+    module = _code((INFRA / "modules" / "lambdas" / "main.tf").read_text())
+    function = _block(module, 'resource "aws_lambda_function" "notification"')
+    timeout = int(_assigned(function, "timeout"))
+    source = (
+        REPO_ROOT / "src" / "socialagent" / "handlers" / "notification.py"
+    ).read_text()
+    lease = re.search(r"^_LEASE_SECONDS = (\d+)$", source, re.MULTILINE)
+    assert lease, "no _LEASE_SECONDS"
+    assert int(lease.group(1)) > timeout, (lease.group(1), timeout)
+
+
+def test_upload_roots_equal_the_agent_media_roots():
+    """upload_media_from_s3 accepts exactly the roots the runtime writes, and
+    the notification role reads exactly those, from the same local."""
+    import ast
+
+    # Read from the source: this file runs where `socialagent` is not installed.
+    provider = REPO_ROOT / "src" / "socialagent" / "providers" / "eum_social.py"
+    _MEDIA_UPLOAD_ROOTS = next(
+        ast.literal_eval(node.value)
+        for node in ast.parse(provider.read_text()).body
+        if isinstance(node, ast.Assign)
+        and any(getattr(t, "id", "") == "_MEDIA_UPLOAD_ROOTS" for t in node.targets)
+    )
+
+    agent_roots = _hcl_list((IAM / "main.tf").read_text(), "agent_media_roots")
+    assert set(_MEDIA_UPLOAD_ROOTS) == set(agent_roots), (
+        _MEDIA_UPLOAD_ROOTS,
+        agent_roots,
+    )
+    _, statement = _statement(
+        _code((IAM / "tool-roles.tf").read_text()), "MediaUploadSourceRead"
+    )
+    assert re.search(r"for root in local\.agent_media_roots\s*:", statement), statement
+
+
+def _lambda_functions() -> dict[str, str]:
+    """Every ``aws_lambda_function`` in modules/lambdas, by label."""
+    return _resources(
+        _code((INFRA / "modules" / "lambdas" / "main.tf").read_text()),
+        "aws_lambda_function",
+    )
+
+
+def _iam_role_policies() -> dict[str, str]:
+    """Every inline role policy in modules/iam, by the label of the role it is on."""
+    policies = {}
+    for tf in sorted(IAM.glob("*.tf")):
+        for block in _resources(_code(tf.read_text()), "aws_iam_role_policy").values():
+            role = re.search(r"^\s*role\s*=\s*aws_iam_role\.(\w+)\.id\s*$", block, re.M)
+            assert role, f"an inline policy in {tf.name} names no role by its id"
+            policies.setdefault(role.group(1), []).append(block)
+    return {role: "\n".join(blocks) for role, blocks in policies.items()}
+
+
+def test_lambda_roles_log_to_their_functions_groups():
+    """Each Lambda role writes logs only to the groups of the functions that
+    run as it, by exact name, and each function waits for its group.
+
+    The function's role is followed from ``role = var.<x>_role_arn`` through
+    the root's ``module "lambdas"`` (``<x>_role_arn = module.iam.<output>``)
+    and that output in modules/iam to the role, so swapping two roles in
+    either place fails here. The roles have no ``logs:CreateLogGroup``, so the
+    group has to exist before Lambda first writes to it.
+    """
+    root_lambdas = _block(_code((INFRA / "main.tf").read_text()), 'module "lambdas"')
+    iam_outputs = {
+        m.group(1): m.group(2)
+        for tf in sorted(IAM.glob("*.tf"))
+        for m in re.finditer(
+            r'^output\s+"(\w+)"\s*\{\s*value\s*=\s*aws_iam_role\.(\w+)\.arn\s*\}',
+            _code(tf.read_text()),
+            re.M,
+        )
+    }
+    expected: dict[str, set[str]] = {}
+    for label, fn in _lambda_functions().items():
+        name = re.fullmatch(
+            r'"\$\{local\.prefix\}-([\w-]+)"', _assigned(fn, "function_name")
+        )
+        assert name, f"{label}: function_name is not ${{local.prefix}}-<name>"
+        variable = re.fullmatch(
+            r"var\.(\w+)", _assigned(fn, "role").split("#")[0].strip()
+        )
+        assert variable, f"{label}: role is not a module variable"
+        output = re.fullmatch(
+            r"module\.iam\.(\w+)", _assigned(root_lambdas, variable.group(1))
+        )
+        assert output, f"the root sets {variable.group(1)} from no module.iam output"
+        assert output.group(1) in iam_outputs, (
+            f"modules/iam has no role output {output.group(1)}"
+        )
+        expected.setdefault(iam_outputs[output.group(1)], set()).add(name.group(1))
+        assert re.search(
+            r"^\s*depends_on\s*=\s*\[aws_cloudwatch_log_group\.lambda_logs\]\s*$",
+            fn,
+            re.M,
+        ), f"{label} must depend on aws_cloudwatch_log_group.lambda_logs"
+
+    policies = _iam_role_policies()
+    granted = {}
+    for role, policy in policies.items():
+        if 'Sid = "LambdaLogs"' not in re.sub(r"\s+", " ", policy):
+            continue
+        _gate, statement = _statement(policy, "LambdaLogs")
+        granted[role] = set(
+            re.findall(
+                r'log-group:/aws/lambda/\$\{local\.prefix\}-([\w-]+):\*"', statement
+            )
+        )
+        assert "logs:CreateLogGroup" not in statement, role
+        assert (
+            "/aws/lambda/*" not in statement and "${local.prefix}-*" not in statement
+        ), (
+            role,
+            statement,
+        )
+    assert granted == expected, (granted, expected)
+
+
+def test_list_schedules_is_the_only_star_scheduler_action():
+    """In modules/iam, ``scheduler:ListSchedules`` is the one scheduler action
+    granted on ``Resource = "*"``: it takes no resource type, and every other
+    scheduler action is scoped to this stack's schedule names."""
+    on_star = set()
+    for tf in sorted(IAM.glob("*.tf")):
+        for statement in _statements(_code(tf.read_text())):
+            # The runtime role's Deny of Create and UpdateSchedule is on "*" too.
+            if _assigned(statement, "Effect") != '"Allow"':
+                continue
+            if re.search(r'^\s*Resource\s*=\s*(\[\s*)?"\*"', statement, re.M):
+                on_star |= set(re.findall(r'"(scheduler:[\w*]+)"', statement))
+    assert on_star == {"scheduler:ListSchedules"}, on_star
+
+
+def test_moved_block_keeps_the_lambda_log_groups():
+    """The root moves the Lambda log groups from module.monitoring to
+    module.lambdas, so an apply on an existing stack keeps each group and its
+    logs. modules/monitoring declares no log group and modules/lambdas
+    declares them over the same function-name keys."""
+    root = _code((INFRA / "main.tf").read_text())
+    moves = [
+        (_assigned(block, "from"), _assigned(block, "to"))
+        for m in re.finditer(r"^moved\s*\{", root, re.M)
+        for block in [_balanced(root, m.end() - 1)]
+    ]
+    assert (
+        "module.monitoring.aws_cloudwatch_log_group.lambda_logs",
+        "module.lambdas.aws_cloudwatch_log_group.lambda_logs",
+    ) in moves, moves
+
+    monitoring = _code((INFRA / "modules" / "monitoring" / "main.tf").read_text())
+    assert not _resources(monitoring, "aws_cloudwatch_log_group"), (
+        "modules/monitoring must declare no log group"
+    )
+    groups = _resources(
+        _code((INFRA / "modules" / "lambdas" / "main.tf").read_text()),
+        "aws_cloudwatch_log_group",
+    )
+    assert set(groups) == {"lambda_logs"}, set(groups)
+    assert _assigned(groups["lambda_logs"], "for_each") == "toset(local.function_names)"
+    assert _assigned(groups["lambda_logs"], "name") == '"/aws/lambda/${each.value}"'
+
+
+def test_no_stack_role_attaches_lambda_basic_execution():
+    """The Lambda roles write logs through their LambdaLogs statements, on their
+    own functions' groups, so no role in the stack attaches the managed policy."""
+    attached = {
+        str(path.relative_to(INFRA)): re.findall(
+            r'policy_arn\s*=\s*"([^"]+)"', _code(path.read_text())
+        )
+        for path in sorted((INFRA / "modules").rglob("*.tf"))
+    }
+    offenders = {
+        path: arns
+        for path, arns in attached.items()
+        if any("AWSLambdaBasicExecutionRole" in a for a in arns)
+    }
+    assert not offenders, offenders

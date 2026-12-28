@@ -4,7 +4,7 @@
 /**
  * API client — calls the real backend. No mock data, no fallbacks.
  */
-import type { StackStatus, Conversation, ConversationsPageResult, WhatsAppTemplate, StackEvent, DeployRecord, AdminSettings, ConversationMessage, ConversationTokenSummary, ConversationTranscript, TemplateDetail, TemplateHealth, ConfigUpdate, LambdaError, PhoneNumber, GlobalPhoneNumber, Schedule, StateEntry, LogEntry, LogRead, UnreadableLog, AdminUser } from "@/types";
+import type { StackStatus, Conversation, ConversationsPageResult, WhatsAppTemplate, StackEvent, DeployRecord, AdminSettings, ConversationMessage, ConversationTokenSummary, ConversationTranscript, TemplateDetail, TemplateHealth, LambdaError, PhoneNumber, GlobalPhoneNumber, Schedule, StateEntry, LogEntry, LogRead, UnreadableLog, AdminUser } from "@/types";
 import { stackId } from "@/types";
 import { ApiError } from "@/api/errors";
 import { describeUnreadable, toLogRead, unreadableList } from "@/api/log-read";
@@ -288,10 +288,6 @@ export const api = {
 
   async getTemplateDetail(stackIdStr: string, templateName: string): Promise<TemplateDetail> {
     return get(`/stacks/${segment(stackIdStr)}/templates/${segment(templateName)}`);
-  },
-
-  async updateStackConfig(stackIdStr: string, config: ConfigUpdate): Promise<{ updated: string[] }> {
-    return put(`/stacks/${segment(stackIdStr)}/config`, config);
   },
 
   async getErrors(stackIdStr: string): Promise<LogRead<LambdaError>> {

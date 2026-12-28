@@ -20,11 +20,6 @@ resource "aws_iam_role" "notification_service" {
   })
 }
 
-resource "aws_iam_role_policy_attachment" "notification_basic" {
-  role       = aws_iam_role.notification_service.name
-  policy_arn = "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
-}
-
 resource "aws_iam_role_policy_attachment" "notification_xray" {
   role       = aws_iam_role.notification_service.name
   policy_arn = "arn:aws:iam::aws:policy/AWSXRayDaemonWriteAccess"
@@ -37,31 +32,54 @@ resource "aws_iam_role_policy" "notification_service" {
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = concat(
+      # The notification function's own log group, created before the function
+      # in modules/lambdas, as for the webhook role: no logs:CreateLogGroup.
       [{
+        Sid      = "LambdaLogs"
+        Effect   = "Allow"
+        Action   = ["logs:CreateLogStream", "logs:PutLogEvents"]
+        Resource = ["arn:aws:logs:${data.aws_region.current.id}:${data.aws_caller_identity.current.account_id}:log-group:/aws/lambda/${local.prefix}-notification:*"]
+      }],
+      var.phone_number_id != "" ? [{
         Sid      = "EUMSocialSendMessage"
         Effect   = "Allow"
         Action   = ["social-messaging:SendWhatsAppMessage"]
-        Resource = "arn:aws:social-messaging:${data.aws_region.current.id}:${data.aws_caller_identity.current.account_id}:phone-number-id/*"
-      }],
+        Resource = local.phone_number_arn
+      }] : [],
+      # A template send first checks that Meta approved the template (see the
+      # webhook role's EUMSocialTemplateStatus* statements in main.tf).
+      var.phone_number_id != "" ? [{
+        Sid      = "EUMSocialTemplateStatusPhoneNumber"
+        Effect   = "Allow"
+        Action   = ["social-messaging:GetLinkedWhatsAppBusinessAccountPhoneNumber"]
+        Resource = local.phone_number_arn
+      }] : [],
+      var.phone_number_id != "" ? [{
+        Sid      = "EUMSocialTemplateStatusWaba"
+        Effect   = "Allow"
+        Action   = ["social-messaging:ListWhatsAppMessageTemplates"]
+        Resource = local.waba_arn
+      }] : [],
       # notify.upload_media (voice replies, generated images) runs here: upload
       # an object from this stack's media prefix to WhatsApp.
-      [{
+      var.phone_number_id != "" ? [{
         Sid      = "EUMSocialUploadMedia"
         Effect   = "Allow"
         Action   = ["social-messaging:PostWhatsAppMessageMedia"]
-        Resource = "arn:aws:social-messaging:${data.aws_region.current.id}:${data.aws_caller_identity.current.account_id}:phone-number-id/*"
-      }],
+        Resource = local.phone_number_arn
+      }] : [],
       # PostWhatsAppMessageMedia needs s3:GetObject on the source object. Only
-      # the media bucket, and only the three roots the toolkit uploads from
-      # (voice-reply, generate-image, EUM inbound media): s3_bucket_arns also
-      # holds the audit-trails bucket (CloudTrail and Bedrock invocation logs),
-      # and the rest of conversation-logs is conversation data, not media.
+      # the media bucket, and only the roots the agent runtime writes media to
+      # (local.agent_media_roots: voice-reply, generate-image), which are the
+      # roots upload_media_from_s3 accepts: s3_bucket_arns also holds the
+      # audit-trails bucket (CloudTrail and Bedrock invocation logs), and the
+      # rest of conversation-logs is conversation data, not media.
       var.media_bucket_arn != "" ? [{
         Sid    = "MediaUploadSourceRead"
         Effect = "Allow"
         Action = ["s3:GetObject"]
         Resource = [
-          for root in ["voice", "images", "media"] :
+          for root in local.agent_media_roots :
           var.s3_key_prefix != "" ? "${var.media_bucket_arn}/${var.s3_key_prefix}/${root}/*" : "${var.media_bucket_arn}/${root}/*"
         ]
       }] : [],
@@ -71,6 +89,54 @@ resource "aws_iam_role_policy" "notification_service" {
         Action   = ["bedrock-agentcore:CreateEvent"]
         Resource = var.memory_arn
       }],
+      # Sends through the runtime alias carry a grant, checked here.
+      [{
+        Sid      = "RecipientGrantVerify"
+        Effect   = "Allow"
+        Action   = ["kms:Decrypt"]
+        Resource = var.recipient_grant_key_arn
+        Condition = {
+          StringEquals = { "kms:EncryptionContext:socialagent:purpose" = "recipient-grant" }
+        }
+      }],
+      # The schedule op (handlers/notification.py) creates the agent's
+      # schedules: it counts the user's with ListSchedules, which IAM cannot
+      # scope, reads one with GetSchedule, and upserts (UpdateSchedule when
+      # CreateSchedule finds the name taken).
+      [{
+        Sid      = "SchedulerCreate"
+        Effect   = "Allow"
+        Action   = ["scheduler:CreateSchedule", "scheduler:UpdateSchedule", "scheduler:GetSchedule"]
+        Resource = "arn:aws:scheduler:${data.aws_region.current.id}:${data.aws_caller_identity.current.account_id}:schedule/default/${local.prefix}-*"
+      }],
+      # ListSchedules takes no resource type, so "*" is its only form. It
+      # returns each schedule's name, state and target ARN, not its input.
+      [{
+        Sid      = "SchedulerList"
+        Effect   = "Allow"
+        Action   = ["scheduler:ListSchedules"]
+        Resource = "*"
+      }],
+      [{
+        Sid       = "PassSchedulerRole"
+        Effect    = "Allow"
+        Action    = ["iam:PassRole"]
+        Resource  = aws_iam_role.scheduler.arn
+        Condition = { StringEquals = { "iam:PassedToService" = "scheduler.amazonaws.com" } }
+      }],
+      # The schedule op's per-user cap lease, taken and released with
+      # conditional writes on _schedlock# keys (state/table.py). A statement of
+      # its own so DeleteItem never reaches the _schedule# firing records.
+      var.enable_state_table && var.state_table_arn != "" ? [{
+        Sid      = "ScheduleCapLease"
+        Effect   = "Allow"
+        Action   = ["dynamodb:PutItem", "dynamodb:DeleteItem"]
+        Resource = var.state_table_arn
+        Condition = {
+          "ForAllValues:StringLike" = { "dynamodb:LeadingKeys" = ["_schedlock#*"] }
+          Null                      = { "dynamodb:LeadingKeys" = "false" }
+        }
+      }] : [],
       # The firing record of a scheduled send. Without the scheduler Lambda a
       # schedule's send_text, send_template or send_message targets this
       # Lambda, which writes the record with one conditional put before it
@@ -118,11 +184,6 @@ resource "aws_iam_role" "event_handler" {
   })
 }
 
-resource "aws_iam_role_policy_attachment" "event_handler_basic" {
-  role       = aws_iam_role.event_handler.name
-  policy_arn = "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
-}
-
 resource "aws_iam_role_policy_attachment" "event_handler_xray" {
   role       = aws_iam_role.event_handler.name
   policy_arn = "arn:aws:iam::aws:policy/AWSXRayDaemonWriteAccess"
@@ -135,6 +196,19 @@ resource "aws_iam_role_policy" "event_handler" {
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = concat(
+      # The event and scheduler functions' log groups, created before the
+      # functions in modules/lambdas: no logs:CreateLogGroup. The scheduler
+      # group exists only with the scheduler Lambda, and a grant on its name
+      # reaches nothing without it.
+      [{
+        Sid    = "LambdaLogs"
+        Effect = "Allow"
+        Action = ["logs:CreateLogStream", "logs:PutLogEvents"]
+        Resource = [
+          "arn:aws:logs:${data.aws_region.current.id}:${data.aws_caller_identity.current.account_id}:log-group:/aws/lambda/${local.prefix}-event:*",
+          "arn:aws:logs:${data.aws_region.current.id}:${data.aws_caller_identity.current.account_id}:log-group:/aws/lambda/${local.prefix}-scheduler:*",
+        ]
+      }],
       [{
         Sid      = "InvokeNotificationService"
         Effect   = "Allow"
@@ -154,12 +228,39 @@ resource "aws_iam_role_policy" "event_handler" {
         Action   = ["bedrock-agentcore:CreateEvent"]
         Resource = var.memory_arn
       }],
-      [{
+      var.phone_number_id != "" ? [{
         Sid      = "EUMSocialSendMessage"
         Effect   = "Allow"
         Action   = ["social-messaging:SendWhatsAppMessage"]
-        Resource = "arn:aws:social-messaging:${data.aws_region.current.id}:${data.aws_caller_identity.current.account_id}:phone-number-id/*"
+        Resource = local.phone_number_arn
+      }] : [],
+      # The scheduler Lambda runs as this role and mints a grant for each
+      # scheduled agent turn it starts (invoke_runtime), as can a project
+      # event handler.
+      [{
+        Sid      = "RecipientGrantMint"
+        Effect   = "Allow"
+        Action   = ["kms:Encrypt"]
+        Resource = var.recipient_grant_key_arn
+        Condition = {
+          StringEquals = { "kms:EncryptionContext:socialagent:purpose" = "recipient-grant" }
+        }
       }],
+      # EventContext.send_template first checks that Meta approved the
+      # template (see the webhook role's EUMSocialTemplateStatus* statements in
+      # main.tf).
+      var.phone_number_id != "" ? [{
+        Sid      = "EUMSocialTemplateStatusPhoneNumber"
+        Effect   = "Allow"
+        Action   = ["social-messaging:GetLinkedWhatsAppBusinessAccountPhoneNumber"]
+        Resource = local.phone_number_arn
+      }] : [],
+      var.phone_number_id != "" ? [{
+        Sid      = "EUMSocialTemplateStatusWaba"
+        Effect   = "Allow"
+        Action   = ["social-messaging:ListWhatsAppMessageTemplates"]
+        Resource = local.waba_arn
+      }] : [],
       # Shared by the event and scheduler Lambdas (EventContext.schedule). The
       # SDK upserts: it calls UpdateSchedule when CreateSchedule finds the name
       # taken, so re-scheduling an explicit schedule_id needs both.
@@ -189,11 +290,17 @@ resource "aws_iam_role_policy" "event_handler" {
         ]
         Resource = var.state_table_arn
       }] : [],
+      # The event and scheduler functions' dead_letter_config targets
+      # (modules/lambdas); the scheduler queue exists only with the scheduler
+      # Lambda, and a grant on its name reaches nothing without it.
       [{
-        Sid      = "DLQSendMessage"
-        Effect   = "Allow"
-        Action   = ["sqs:SendMessage"]
-        Resource = "arn:aws:sqs:${data.aws_region.current.id}:${data.aws_caller_identity.current.account_id}:${local.prefix}-*-dlq"
+        Sid    = "DLQSendMessage"
+        Effect = "Allow"
+        Action = ["sqs:SendMessage"]
+        Resource = [
+          "arn:aws:sqs:${data.aws_region.current.id}:${data.aws_caller_identity.current.account_id}:${local.prefix}-event-dlq",
+          "arn:aws:sqs:${data.aws_region.current.id}:${data.aws_caller_identity.current.account_id}:${local.prefix}-scheduler-dlq",
+        ]
       }],
     )
   })

@@ -218,8 +218,36 @@ def test_the_firing_record_needs_only_put_item() -> None:
     assert calls == {"put_item"}
 
 
+def _sid_statement(policy: str, sid: str) -> str:
+    match = re.search(rf'Sid\s*=\s*"{sid}"', policy)
+    assert match, f"no {sid} statement"
+    return policy[
+        policy.rindex("? [{", 0, match.start()) : policy.index("}] : []", match.start())
+    ]
+
+
 def test_notification_role_has_no_other_state_table_access() -> None:
-    assert _dynamodb_actions(_notification_policy()) == ["dynamodb:PutItem"]
+    """Two statements and nothing else: PutItem on the firing records'
+    ``_schedule#`` keys, and the schedule op's lease (PutItem, DeleteItem) on
+    ``_schedlock#`` keys. DeleteItem never reaches a firing record, and the
+    role touches no user's state."""
+    policy = _notification_policy()
+    assert sorted(_dynamodb_actions(policy)) == [
+        "dynamodb:DeleteItem",
+        "dynamodb:PutItem",
+        "dynamodb:PutItem",
+    ]
+    record = _sid_statement(policy, "ScheduleFiringRecord")
+    lease = _sid_statement(policy, "ScheduleCapLease")
+    assert _dynamodb_actions(record) == ["dynamodb:PutItem"]
+    assert _dynamodb_actions(lease) == ["dynamodb:PutItem", "dynamodb:DeleteItem"]
+    assert re.findall(r'"dynamodb:LeadingKeys"\s*=\s*\["([^"]+)"\]', record) == [
+        "_schedule#*"
+    ]
+    assert re.findall(r'"dynamodb:LeadingKeys"\s*=\s*\["([^"]+)"\]', lease) == [
+        "_schedlock#*"
+    ]
+    assert '"dynamodb:LeadingKeys" = "false"' in lease
 
 
 # =============================================================================

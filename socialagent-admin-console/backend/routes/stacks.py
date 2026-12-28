@@ -16,6 +16,7 @@ from typing import NamedTuple
 import boto3
 from aws_lambda_powertools import Logger, Tracer
 from boto3.dynamodb.conditions import Key
+from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 
 from shared.auth import require_group
@@ -24,7 +25,7 @@ from shared.clients import client
 from shared.config import REGISTRY_BUCKET
 from shared.http import error_response, failure_response, json_response as _json
 from shared.registry import get_registry as _get_registry, list_registry as _list_registry, _registry_key, _registry_prefix_for
-from shared.resolver import app, current_body, from_legacy
+from shared.resolver import app, from_legacy
 
 tracer = Tracer(service="admin-console-backend")
 logger = Logger(service="admin-console-backend", child=True)
@@ -565,52 +566,85 @@ def handle_get_metrics(params, _body):
     return _json(200, metrics)
 
 
+
+_MODEL_DOCS_URL = (
+    "https://github.com/awslabs/social-messaging-agent-runtime-toolkit/"
+    "blob/main/docs/configuration.md#model"
+)
+_NOT_FOUND_CODES = ("ResourceNotFoundException", "ValidationException")
+
+
+# Stack Detail waits for these optional reads. A profile takes up to three
+# requests, so don't spend the API's 30-second timeout on SDK retries.
+_MODEL_READ_CONFIG = Config(
+    retries={"total_max_attempts": 1, "mode": "standard"},
+    connect_timeout=1,
+    read_timeout=2,
+)
+
+
+def _foundation_lifecycle(model_id: str, region: str) -> str:
+    bedrock = client("bedrock", region, _MODEL_READ_CONFIG)
+    try:
+        profile = bedrock.get_inference_profile(inferenceProfileIdentifier=model_id)
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") not in _NOT_FOUND_CODES:
+            raise
+        # A direct foundation model ID does not resolve as an inference profile.
+        identifier = model_id
+    else:
+        destinations = {}
+        for model in profile.get("models") or []:
+            arn = model.get("modelArn") or ""
+            parts = arn.split(":", 5)
+            if len(parts) == 6 and parts[0] == "arn" and parts[2] == "bedrock" and parts[3]:
+                destinations.setdefault(parts[3], arn)
+        if not destinations:
+            return ""
+        model_region = region if region in destinations else next(iter(destinations))
+        identifier = destinations[model_region]
+        if model_region != region:
+            bedrock = client("bedrock", model_region, _MODEL_READ_CONFIG)
+    model = bedrock.get_foundation_model(modelIdentifier=identifier)
+    return model.get("modelDetails", {}).get("modelLifecycle", {}).get("status", "")
+
+
+def _legacy_model_fields(config: dict) -> dict:
+    """Warn when the webhook explicitly sets MODEL_ID to a LEGACY model."""
+    webhook = (config.get("outputs") or {}).get("webhook_lambda")
+    if not webhook:
+        return {}
+    region = config.get("region") or REGION
+    try:
+        lam = client("lambda", region, _MODEL_READ_CONFIG)
+        fn = lam.get_function_configuration(FunctionName=webhook)
+        env = (fn.get("Environment") or {}).get("Variables") or {}
+        model_id = str(env.get("MODEL_ID") or "").strip()
+        if not model_id or _foundation_lifecycle(model_id, region) != "LEGACY":
+            return {}
+    except (ClientError, BotoCoreError) as exc:
+        reason = exc.response.get("Error", {}).get("Code", "ClientError") if isinstance(exc, ClientError) else type(exc).__name__
+        logger.warning("model_lifecycle_unreadable", extra={"reason": reason})
+        return {}
+    return {
+        "modelId": model_id,
+        "modelLifecycle": "LEGACY",
+        "modelDocsUrl": _MODEL_DOCS_URL,
+    }
+
+
 def handle_get_stack(params, _body):
     config = _get_registry(params["id"])
     if not config:
         return _json(404, {"error": f"Stack '{params['id']}' not found"})
-    return _json(200, _stack_status(config))
+    status = _stack_status(config)
+    status.update(_legacy_model_fields(config))
+    return _json(200, status)
 
 
 def handle_list_stacks(_params, _body):
     stacks = _list_registry()
     return _json(200, [_stack_status(s) for s in stacks])
-
-
-def handle_update_config(params, body):
-    config = _get_registry(params["id"])
-    if not config:
-        return _json(404, {"error": "Stack not found"})
-    # Update Lambda env vars
-    env_updates = body.get("environmentVariables", {})
-    if not env_updates:
-        return _json(400, {"error": "No environmentVariables provided"})
-    # Reject reserved/runtime-sensitive env keys. Allowing arbitrary keys lets a
-    # caller inject AWS_LAMBDA_EXEC_WRAPPER / LD_PRELOAD / PATH / PYTHONPATH /
-    # PYTHONHOME and achieve code execution inside the stack Lambdas (privilege
-    # escalation). Deny the AWS_ reserved namespace and known loader/interpreter
-    # override keys.
-    _RESERVED_ENV_KEYS = {"LD_PRELOAD", "LD_LIBRARY_PATH", "PATH", "PYTHONPATH", "PYTHONHOME", "PYTHONSTARTUP", "AWS_LAMBDA_EXEC_WRAPPER"}
-    rejected = [
-        k for k in env_updates
-        if not isinstance(k, str) or k.upper().startswith("AWS_") or k.upper() in _RESERVED_ENV_KEYS
-    ]
-    if rejected:
-        return _json(400, {"error": f"Reserved environment variable keys not allowed: {sorted(rejected)}"})
-    webhook = config.get("outputs", {}).get("webhook_lambda", "")
-    prefix = webhook.rsplit("-webhook", 1)[0] if webhook else params["id"]
-    updated = []
-    for suffix in _lambda_suffixes(config):
-        fn_name = f"{prefix}-{suffix}"
-        try:
-            fn = lambda_client.get_function_configuration(FunctionName=fn_name)
-            current_env = fn.get("Environment", {}).get("Variables", {})
-            current_env.update(env_updates)
-            lambda_client.update_function_configuration(FunctionName=fn_name, Environment={"Variables": current_env})
-            updated.append(fn_name)
-        except Exception:
-            continue
-    return _json(200, {"updated": updated})
 
 
 # Lambda publishes Invocations a minute or more after the invocation, so the
@@ -868,12 +902,6 @@ def get_stack(id: str):
 @require_group("viewer")
 def get_metrics(id: str):
     return from_legacy(handle_get_metrics({"id": id}, {}))
-
-
-@app.put("/api/stacks/<id>/config")
-@require_group("operator")
-def update_config(id: str):
-    return from_legacy(handle_update_config({"id": id}, current_body()))
 
 
 # operator, not viewer: handle_get_errors returns raw CloudWatch messages from

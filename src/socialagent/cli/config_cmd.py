@@ -107,6 +107,7 @@ deployment_type: docker
 
 whatsapp:
   phone_number_id: ""        # EUM Social phone number ARN
+  waba_id: ""                # WABA of that number (waba-<id> or ARN); limits template sync to it
 {templates_line}
 # error_messages:
 #   throttle: ""

@@ -76,6 +76,10 @@ output "event_api_key_id" {
 # =============================================================================
 # Scheduler
 # =============================================================================
+output "recipient_grant_key_arn" {
+  description = "KMS key that seals recipient grants (scripts/e2e_test.py mints one with it when its role is in recipient_grant_test_minter_arns)"
+  value       = aws_kms_key.recipient_grant.arn
+}
 output "scheduler_role_arn" {
   description = "EventBridge Scheduler role ARN"
   value       = module.iam.scheduler_role_arn

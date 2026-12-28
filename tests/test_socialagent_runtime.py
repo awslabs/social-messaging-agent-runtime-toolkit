@@ -7,6 +7,7 @@ create_memory_client payload parsing.
 """
 
 import asyncio
+import json
 import logging
 import sys
 import time
@@ -447,6 +448,12 @@ async def test_scheduler_auto_id_differs_for_different_data(
     assert sid1 != sid2
 
 
+def _op_answer(payload: dict, invocation_type: str) -> dict:
+    """The notification Lambda's 200 answer to a schedule op request."""
+    body = {"statusCode": 200, "schedule_id": payload["data"]["schedule_id"]}
+    return {"Payload": MagicMock(read=lambda: json.dumps(body).encode())}
+
+
 @pytest.mark.asyncio
 async def test_scheduler_schedule_calls_eventbridge(
     monkeypatch: pytest.MonkeyPatch,
@@ -469,18 +476,24 @@ async def test_scheduler_schedule_calls_eventbridge(
     # The cap's count lists schedules through AWS and fails closed without it.
     monkeypatch.setattr(scheduler_mod, "_count_user_schedules", lambda phone: 0)
     try:
-        with patch.object(scheduler_mod, "_create_schedule") as mock_create:
+        with patch.object(
+            scheduler_mod._notify, "_invoke_notification", side_effect=_op_answer
+        ) as mock_create:
             sid = await scheduler_mod.schedule(
                 "reminder", "+521", 60, {"text": "junta"}
             )
+        # The notification Lambda builds the schedule and picks its target
+        # (tests/test_schedule_op.py); the runtime sends it the request.
         mock_create.assert_called_once()
-        args = mock_create.call_args[0]
-        assert "reminder" in args[0]
-        assert args[1].startswith("at(")
-        assert args[2] == "arn:aws:lambda:::function:scheduler"
-        payload = args[4]
-        assert payload["operation"] == "reminder"
-        assert payload["data"]["phone"] == "+521"
+        payload, invocation_type = mock_create.call_args[0]
+        assert invocation_type == "RequestResponse"
+        assert payload["operation"] == "schedule"
+        request = payload["data"]
+        assert "reminder" in request["schedule_id"]
+        assert request["expression"].startswith("at(")
+        assert request["operation"] == "reminder"
+        assert request["phone"] == "+521"
+        assert request["data"] == {"text": "junta"}
         assert isinstance(sid, str)
     finally:
         object.__setattr__(

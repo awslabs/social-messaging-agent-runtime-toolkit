@@ -78,7 +78,7 @@ export default function SettingsPage() {
           </Container>
           <Container header={<Header variant="h2" description="Alert configuration.">Notification preferences</Header>}>
             <SpaceBetween size="l">
-              <FormField label="Slack webhook URL — optional" constraintText="Format: https://hooks.slack.com/services/...">
+              <FormField label="Slack webhook URL — optional" constraintText="Format: https://hooks.slack.com/services/... A saved URL shows as ********, and saving keeps it. Type the whole new URL to replace it, or clear the field to remove it.">
                 <Input value={current.slackWebhookUrl} placeholder="https://hooks.slack.com/services/..." onChange={({ detail }) => update({ slackWebhookUrl: detail.value })} />
               </FormField>
               <FormField label="Notification email — optional">

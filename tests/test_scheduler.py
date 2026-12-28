@@ -15,6 +15,7 @@ import pytest
 
 from socialagent.scheduler.eventbridge import (
     _at_expression,
+    _create_schedule,
     _message_to_payload,
     _safe_name,
     _schedule_name,
@@ -91,6 +92,51 @@ def test_message_to_payload_outbound():
     msg = OutboundMessage(type="interactive", payload={"key": "val"})
     result = _message_to_payload(msg)
     assert result == {"type": "interactive", "payload": {"key": "val"}}
+
+
+# ── _create_schedule ───────────────────────────────────────────────────────────
+
+
+def _create(mock_client, **kwargs) -> None:
+    with patch(
+        "socialagent.scheduler.eventbridge.boto3.client", return_value=mock_client
+    ):
+        _create_schedule(
+            "dev-bot-15551234567-invoke-agent-abcd1234",
+            "cron(0 9 * * ? *)",
+            "arn:aws:lambda:us-east-1:123:function:scheduler",
+            "arn:aws:iam::123:role/scheduler",
+            {"operation": "invoke_agent"},
+            "us-east-1",
+            recurring=True,
+            **kwargs,
+        )
+
+
+def test_create_schedule_passes_the_start_date_on_create_and_update():
+    """An update resets the StartDate too, so re-requesting a recurring agent
+    turn cannot make it fire sooner than its notice."""
+    start = datetime(2026, 11, 27, 12, 15, tzinfo=UTC)
+    created = MagicMock()
+    created.exceptions.ConflictException = Exception
+    _create(created, start_date=start)
+    assert created.create_schedule.call_args.kwargs["StartDate"] == start
+
+    class ConflictException(Exception):  # noqa: N818
+        pass
+
+    updated = MagicMock()
+    updated.exceptions.ConflictException = ConflictException
+    updated.create_schedule.side_effect = ConflictException("exists")
+    _create(updated, start_date=start)
+    assert updated.update_schedule.call_args.kwargs["StartDate"] == start
+
+
+def test_create_schedule_without_a_start_date_sends_none():
+    client = MagicMock()
+    client.exceptions.ConflictException = Exception
+    _create(client)
+    assert "StartDate" not in client.create_schedule.call_args.kwargs
 
 
 # ── schedule_message ───────────────────────────────────────────────────────────

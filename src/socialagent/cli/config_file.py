@@ -179,6 +179,7 @@ def populate_outputs(
         "notification_lambda_arn": outputs.get("notification_lambda_arn", ""),
         "scheduler_role_arn": outputs.get("scheduler_role_arn", ""),
         "ecr_repository_url": outputs.get("ecr_repository_url", ""),
+        "recipient_grant_key_arn": outputs.get("recipient_grant_key_arn", ""),
     }
     return config
 

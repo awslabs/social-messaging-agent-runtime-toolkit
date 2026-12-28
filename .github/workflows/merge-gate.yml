@@ -1,0 +1,299 @@
+# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+name: Merge gate
+
+# A pull request into main that adds, changes, renames or deletes any path
+# UNGATED_PATHS does not match cannot merge until one of the merge-gate
+# environment's required reviewers signs off on its head commit. Each push
+# starts a new run, so a sign-off never covers a commit pushed after it. A
+# sign-off does not count when it comes from the pull request's author, from
+# the author, committer or a Co-authored-by user of one of its commits as GitHub
+# links them to accounts, or from whoever started the run, or when its comment
+# does not name the head commit's full SHA.
+#
+# The required check is the merge-gate commit status. The first job sets it to
+# pending on the head commit and the last job sets the result, so it exists for
+# the whole run, also while the sign-off waits. While it is on the head commit,
+# a job of the same name in another workflow cannot release the merge: when a
+# check and a status share a name, both must pass. Before the first job sets it,
+# or if the run never starts, such a job alone would satisfy the check; a push
+# or a reopen starts a new run. A workflow that a fork's pull request adds runs
+# only on pull_request, pull_request_review and pull_request_review_comment,
+# each with a read-only token, so it can add a check run of any name but cannot
+# set a status in this repository. A workflow pushed to a branch of this
+# repository can be given statuses: write, so anyone who can push a branch here
+# can set this status (docs/threat-model.md, A025).
+#
+# pull_request_target, not pull_request: the run uses this file as it is on the
+# default branch, so a pull request cannot edit the gate that checks it, and an
+# outside contributor's run needs no approval before it reports. That is safe
+# only while no job checks out, builds or runs the pull request's code or puts
+# its text in a shell command: the jobs below read the pull request's files and
+# commits and this run's approvals from the API, and nothing else. GitHub blocks
+# pull_request_target in a public repository unless an Actions event policy that
+# applies to it, the repository's own or one set above it, allows the event for
+# this file; without one no run starts and the status is never set.
+on:
+  pull_request_target: # zizmor: ignore[dangerous-triggers] reads metadata from the API only, never checks out the pull request
+    types: [opened, synchronize, reopened]
+
+permissions: {}
+
+env:
+  # The paths a pull request may change without a sign-off: Markdown docs other
+  # than the threat model and the data flows, and the tests. Every other path is
+  # gated, so a new file or directory is gated until it is listed here. A path
+  # the list names is gated all the same when it holds a character other than
+  # an ASCII letter, a digit, . _ - or /, so that no Unicode look-alike, Windows
+  # short name (threat~1.md) or name ending in a newline, which $ alone would
+  # let through, passes; when a name in it is empty or starts with . or -, so
+  # that neither .. nor a tool's directory such as .cursor/ passes; and when it
+  # is an AGENTS.md, AGENT.md, CLAUDE.md or GEMINI.md in any case, which coding
+  # assistants follow in whatever directory they work in. The two docs are gated
+  # whatever the case of their names: on a case-insensitive file system
+  # docs/Threat-Model.md is docs/threat-model.md, and pulling a change that adds
+  # the first overwrites the second.
+  # tests/test_merge_gate_workflow.py reads this value.
+  UNGATED_PATHS: '^(?!.*[^A-Za-z0-9._/-])(?!(.*/)?([./-]|$))(?!(.*/)?(?i:(agents?|claude|gemini)\.md)$)((README|CHANGELOG|CONTRIBUTING|ROADMAP|CONTRIBUTORS|CODE_OF_CONDUCT)\.md|tests/.+|docs/(?!(?i:(threat-model|data-flows)\.md)$).+\.md|socialagent-admin-console/(README\.md|docs/.+\.md))$'
+
+# A new push cancels the run still waiting on the previous head.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  paths:
+    name: merge-gate-paths
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+      statuses: write
+    outputs:
+      gated: ${{ steps.paths.outputs.gated }}
+    steps:
+      - id: paths
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          # From the lines of files.jsonl: whether any name, old or new, is off
+          # the UNGATED_PATHS list. An empty list is gated too: a change passes
+          # unsigned only on evidence that every path it touches is ungated.
+          # tests/test_merge_gate_workflow.py runs this filter.
+          GATED_FILTER: >-
+            map(.[]) | length == 0 or any(test($re) | not)
+        run: |
+          set -euo pipefail
+          gh api -X POST "repos/$REPO/statuses/$HEAD_SHA" -f context=merge-gate -f state=pending \
+            -f description="Checking the changed files" -f target_url="$RUN_URL" > /dev/null
+          gh api "repos/$REPO/pulls/$PR" > "$RUNNER_TEMP/pr.json"
+          # This workflow does not run when a pull request is retargeted, so a
+          # pass computed against another base would survive a move to main.
+          if [ "$(jq -r .base.ref "$RUNNER_TEMP/pr.json")" != main ]; then
+            echo "::error::This check passes only for pull requests into main. After retargeting to main, close and reopen the pull request so this check runs again."
+            exit 1
+          fi
+          if [ "$(jq -r .head.sha "$RUNNER_TEMP/pr.json")" != "$HEAD_SHA" ]; then
+            echo "::error::The pull request has a newer head commit; the run for that commit decides."
+            exit 1
+          fi
+          changed=$(jq -r .changed_files "$RUNNER_TEMP/pr.json")
+          case "$changed" in
+            '' | *[!0-9]*)
+              echo "::error::Could not read the number of changed files"
+              exit 1
+              ;;
+          esac
+          # The API lists at most 3000 files; past that the gate cannot see them all.
+          if [ "$changed" -ge 3000 ]; then
+            echo "::error::$changed changed files; the API lists at most 3000"
+            exit 1
+          fi
+          # One JSON line per file. A rename or copy counts at both ends, so
+          # moving a file between a gated and an ungated path is gated either
+          # way, and a deleted file is listed under its own path.
+          gh api --paginate "repos/$REPO/pulls/$PR/files?per_page=100" \
+            --jq '.[] | [.filename, (.previous_filename // empty)] | tojson' > "$RUNNER_TEMP/files.jsonl"
+          listed=$(jq -s length "$RUNNER_TEMP/files.jsonl")
+          if [ "$listed" -ne "$changed" ]; then
+            echo "::error::Listed $listed changed files, expected $changed"
+            exit 1
+          fi
+          # The list must belong to the head this run reports on, taken against
+          # main: a retarget while the files were listed starts no new run.
+          if [ "$(gh api "repos/$REPO/pulls/$PR" --jq '.head.sha + " " + .base.ref')" != "$HEAD_SHA main" ]; then
+            echo "::error::The head commit or the base moved while the files were listed. A push starts a new run; after retargeting to main, close and reopen the pull request so this check runs again."
+            exit 1
+          fi
+          gated=$(jq -s --arg re "$UNGATED_PATHS" "$GATED_FILTER" "$RUNNER_TEMP/files.jsonl")
+          echo "gated=$gated" >> "$GITHUB_OUTPUT"
+          echo "Gated paths changed: $gated"
+
+  # Waits for a sign-off in the merge-gate environment, which only its required
+  # reviewers can give and which stops the person who started this run from
+  # giving it. Its step runs only after the sign-off and checks every approval
+  # on the run against the rules at the top, reading the pull request's commits
+  # to find their authors, committers and Co-authored-by users.
+  approval:
+    name: merge-gate-approval
+    needs: paths
+    if: needs.paths.outputs.gated == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    environment: merge-gate
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          RUN_ID: ${{ github.run_id }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          ACTOR: ${{ github.actor }}
+          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+          # authors lists the git author first, then each Co-authored-by
+          # trailer, with the account GitHub links to its email (null if none).
+          QUERY: |
+            query($owner: String!, $name: String!, $number: Int!, $endCursor: String) {
+              repository(owner: $owner, name: $name) {
+                pullRequest(number: $number) {
+                  headRefOid
+                  commits(first: 100, after: $endCursor) {
+                    totalCount
+                    pageInfo { hasNextPage endCursor }
+                    nodes {
+                      commit {
+                        committer { email user { login } }
+                        authors(first: 25) { totalCount nodes { email user { login } } }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          # The filters below decide a sign-off; tests/test_merge_gate_workflow.py
+          # runs them on sample data.
+          # From the pages of commits: why they cannot be trusted to be
+          # complete, or "" when every commit and every author was listed.
+          INCOMPLETE: >-
+            if length == 0 then "Could not read the pull request's commits"
+            elif (map(.headRefOid) | unique) != [$sha]
+            then "The pull request has a newer head commit; the run for that commit decides."
+            elif (.[0].commits.totalCount | type) != "number"
+                 or .[0].commits.totalCount >= 250
+                 or (map(.commits.nodes | length) | add) != .[0].commits.totalCount
+            then "Could not list every commit; a pull request with 250 or more commits cannot pass"
+            elif any(.[].commits.nodes[].commit.authors;
+                     (.totalCount | type) != "number" or .totalCount > (.nodes | length))
+            then "Could not list every author of a commit; one with more than 25 authors cannot pass"
+            else "" end
+          # From the pages of commits: the logins that may not sign off.
+          NOT_ELIGIBLE: >-
+            [$author, $actor, $triggering,
+             (.[].commits.nodes[].commit | .authors.nodes[].user.login, .committer.user.login)]
+            | map(select(. != null and . != "") | ascii_downcase) | unique
+          # From this run's approvals: who signed off but may not, or whose
+          # comment does not name the head commit's full SHA.
+          REFUSALS: >-
+            [.[] | select(.state == "approved")
+             | select(((.user.login | ascii_downcase) as $login | $own[0] | any(. == $login))
+                      or ((.comment // "") | ascii_downcase | contains($sha) | not))
+             | .user.login]
+            | unique | join(",")
+          # From the pages of commits: author, committer and Co-authored-by
+          # emails linked to no account, which the check cannot refuse. GitHub's
+          # own committer on merge and web-edit commits and bots are left out.
+          UNLINKED: >-
+            [.[].commits.nodes[].commit | (.authors.nodes[], .committer)
+             | select(.user == null) | .email // ""
+             | select(. != "" and . != "noreply@github.com"
+                      and (endswith("[bot]@users.noreply.github.com") | not))]
+            | unique | .[]
+        run: |
+          set -euo pipefail
+          gh api "repos/$REPO/actions/runs/$RUN_ID/approvals" > "$RUNNER_TEMP/approvals.json"
+          if [ "$(jq '[.[] | select(.state == "approved")] | length' "$RUNNER_TEMP/approvals.json")" -eq 0 ]; then
+            echo "::error::No sign-off is recorded on this run"
+            exit 1
+          fi
+          pages="$RUNNER_TEMP/commits.jsonl"
+          gh api graphql --paginate -f owner="${REPO%/*}" -f name="${REPO#*/}" -F number="$PR" -f query="$QUERY" \
+            --jq '.data.repository.pullRequest | {headRefOid, commits: {totalCount: .commits.totalCount, nodes: .commits.nodes}} | tojson' > "$pages"
+          # The API lists at most 250 commits; past that the gate cannot see them all.
+          gap=$(jq -rs --arg sha "$HEAD_SHA" "$INCOMPLETE" "$pages")
+          if [ -n "$gap" ]; then
+            echo "::error::$gap"
+            exit 1
+          fi
+          jq -s --arg author "$PR_AUTHOR" --arg actor "$ACTOR" --arg triggering "$TRIGGERING_ACTOR" \
+            "$NOT_ELIGIBLE" "$pages" > "$RUNNER_TEMP/not-eligible.json"
+          refused=$(jq -r --slurpfile own "$RUNNER_TEMP/not-eligible.json" --arg sha "$HEAD_SHA" \
+            "$REFUSALS" "$RUNNER_TEMP/approvals.json")
+          if [ -n "$refused" ]; then
+            echo "::error::Refused the sign-off from $refused: it must come from a reviewer who did not open, author, commit or co-author the pull request and did not start this run, with a comment that names $HEAD_SHA. Ask another maintainer to sign off, after a push or a close and reopen starts a new run."
+            exit 1
+          fi
+          echo "Signed off for $HEAD_SHA by $(jq -r '[.[] | select(.state == "approved") | .user.login] | unique | join(",")' "$RUNNER_TEMP/approvals.json")"
+          # For the maintainer who approves the pull request: the emails the
+          # check could not tie to an account. Only these characters reach the
+          # summary.
+          jq -rs "$UNLINKED" "$pages" | LC_ALL=C tr -cd 'A-Za-z0-9@._+\n-' > "$RUNNER_TEMP/unlinked.txt"
+          if [ -s "$RUNNER_TEMP/unlinked.txt" ]; then
+            {
+              echo "Commit authors and committers with no linked GitHub account:"
+              echo '```'
+              cat "$RUNNER_TEMP/unlinked.txt"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  # Sets the merge-gate status to the result, and fails unless the files were
+  # classified and, for a gated change, the sign-off passed. A cancelled or
+  # failed job fails it. It does not run in a cancelled run, which leaves the
+  # status pending and blocks the merge: a run cancelled by a push leaves the
+  # status to the newer run, and after a run is cancelled by hand or by a
+  # re-run of an older run, re-run the latest run, or push or reopen.
+  result:
+    name: merge-gate-result
+    needs: [paths, approval]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      statuses: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          PATHS: ${{ needs.paths.result }}
+          GATED: ${{ needs.paths.outputs.gated }}
+          APPROVAL: ${{ needs.approval.result }}
+        run: |
+          set -euo pipefail
+          if [ "$PATHS" != success ]; then
+            state=failure description="The changed files could not be classified"
+            message="::error::The changed files could not be classified ($PATHS); see the merge-gate-paths job"
+          elif [ "$GATED" = false ]; then
+            state=success description="No gated path changed"
+            message="No gated path changed."
+          elif [ "$GATED" = true ] && [ "$APPROVAL" = success ]; then
+            state=success description="Signed off for this head commit"
+            message="Signed off for this head commit."
+          else
+            state=failure description="Needs a maintainer's sign-off for this head commit"
+            message="::error::This pull request changes a gated path and needs a maintainer's sign-off in the merge-gate environment for its head commit (sign-off: $APPROVAL)"
+          fi
+          gh api -X POST "repos/$REPO/statuses/$HEAD_SHA" -f context=merge-gate -f state="$state" \
+            -f description="$description" -f target_url="$RUN_URL" > /dev/null
+          echo "$message"
+          [ "$state" = success ]

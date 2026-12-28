@@ -164,7 +164,9 @@ There are two ways agent-side code (`socialagent_runtime.notify.*`) reaches the 
 | Path | When used | How it reaches the provider |
 |------|-----------|------------------------------|
 | **In-band** | `notify.send_text`/`send_message`/`send_template` **inside** `socialagent_notify_context()` during an agent turn, without `immediate=True` | Queued in-process in a `ContextVar` → returned in `SocialAgentResponse.outbound_messages` → webhook Lambda calls `provider.*()` directly, always addressed to the conversation's sender. **No notification Lambda hop.** |
-| **Out-of-band** | `notify.*()` **outside** `socialagent_notify_context()` (proactive, cross-phone), plus `immediate=True` sends and `send_typing` inside it | Invokes the notification Lambda with `InvocationType="Event"` (fire-and-forget) → notification Lambda calls `provider.*()`. |
+| **Out-of-band** | `notify.*()` **outside** `socialagent_notify_context()`, plus `immediate=True` sends and `send_typing` inside it | Invokes the notification Lambda's `runtime` alias with `InvocationType="Event"` (fire-and-forget) → notification Lambda checks the turn's grant and calls `provider.*()` only for the phone it names: a grant names the user of the turn and stays valid for 15 minutes, so agent code sends only to the users whose grants it holds: the user of its turn, unless runtime code keeps grants (T20). A message for a different phone comes from an event or scheduler handler, which calls the function itself. |
+
+The grant comes in the turn's payload (`socialagent.grant`), from the Lambda that started the turn. `create_session_manager` and `create_memory_client` record it; a custom agent that uses neither calls `socialagent_runtime.record_turn(payload)` once per turn.
 
 ```
 AgentCore Runtime (agent code)
@@ -178,8 +180,9 @@ AgentCore Runtime (agent code)
 
   notify.send_*() outside socialagent_notify_context(), ── OUT-OF-BAND ──
   or immediate=True sends and send_typing() inside it
-    → invokes notification Lambda (InvocationType="Event", fire-and-forget)
-    → notification Lambda calls provider.*() for the phone given
+    → invokes notification Lambda's runtime alias (InvocationType="Event")
+    → notification Lambda checks the turn's grant, then calls provider.*()
+      only for the phone the grant names
 
   notify.upload_media(), inside or outside the context  ── SYNCHRONOUS VARIANT ──
     → invokes notification Lambda (InvocationType="RequestResponse")
@@ -251,7 +254,7 @@ This is the most common source of confusing test results: you deploy a change, s
 
 ## See Also
 
-- [Notifications](notifications.md) — notify patterns, memory write rules, cross-phone constraints
+- [Notifications](notifications.md) — notify patterns, memory write rules, who agent code can send to, the 24-hour window
 - [Events & Scheduling](events-scheduling.md) — external triggers and scheduled messages
 - [Configuration](configuration.md) — config options and environment variables
 - [C4 Diagrams](c4-diagrams.md) — context and container diagrams

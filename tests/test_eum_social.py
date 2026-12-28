@@ -582,15 +582,15 @@ async def test_send_typing_swallows_provider_errors() -> None:
 @pytest.mark.asyncio
 async def test_upload_media_from_s3() -> None:
     # Configure the media bucket so the allowlist passes (an unset bucket fails
-    # closed). "my-bucket" + "media/" key root is the legitimate path.
+    # closed). "my-bucket" + "voice/" key root is the legitimate path.
     p = EUMSocialProvider("phone-id", conversation_logs_bucket="my-bucket")
     p._client = MagicMock()
     p._client.post_whatsapp_message_media.return_value = {"mediaId": "wamid.abc123"}
-    result = await p.upload_media_from_s3("my-bucket", "media/audio.mp3")
+    result = await p.upload_media_from_s3("my-bucket", "voice/audio.mp3")
     assert result == "wamid.abc123"
     p._client.post_whatsapp_message_media.assert_called_once_with(
         originationPhoneNumberId="phone-id",
-        sourceS3File={"bucketName": "my-bucket", "key": "media/audio.mp3"},
+        sourceS3File={"bucketName": "my-bucket", "key": "voice/audio.mp3"},
     )
 
 
@@ -613,6 +613,8 @@ async def test_send_template_accepts_non_str_params(monkeypatch) -> None:
     """
     provider = _provider()
     provider._template_prefix = ""
+    # Approved, so the send skips the approval lookup (tests/test_template_approval.py).
+    provider._approved_until = {("order_confirmed", "en_US"): float("inf")}
     captured = {}
 
     def _fake_send_raw(payload):
