@@ -267,6 +267,7 @@ SMART is **not** a no-code bot builder and **not** a managed messaging vendor. I
 - [Templates](docs/templates.md) — define, sync, and send WhatsApp templates
 - [Events & Scheduling](docs/events-scheduling.md) — external triggers and scheduled messages
 - [Media Handling](docs/media.md) — voice notes, images, documents
+- [Meta Commerce Catalog](docs/meta-commerce-catalog.md) — sync a product catalog for WhatsApp shopping messages outside SMART
 - [State](docs/state.md) — per-user key-value state with DynamoDB
 - [Local Development](docs/local-dev.md) — the `socialagent dev` interactive REPL
 - [Configuration Reference](docs/configuration.md) — all config options and env vars
