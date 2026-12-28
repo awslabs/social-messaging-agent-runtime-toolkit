@@ -147,6 +147,8 @@ Each line names a schedule, its owner, its masked phone, and `ok`, `ownerless` (
 
 ### Handling Scheduled Events
 
+For direct delivery, `socialagent.scheduler.schedule_message` takes a string or an `OutboundMessage`. Set `target_arn` to the scheduler Lambda's ARN. Plain strings and `socialagent.messages.text(body)` follow the same delivery path. The Lambda retries each chunk separately on transient errors and writes the full text to memory once after delivery.
+
 Each `@app.on_schedule` handler runs the schedules created with its operation name. Give it a name of its own. The scheduler Lambda answers `health_check` and runs `send_text`, `send_template` and `send_message` itself, before it looks up the handlers. A handler under one of those names never runs, and nothing warns.
 
 ```python
