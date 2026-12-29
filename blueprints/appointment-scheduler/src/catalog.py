@@ -162,8 +162,20 @@ def resolve_slot_by_datetime(property_id: str, date: str, time: str) -> dict | N
     requiring the exact catalog string (which would fail on any translation or
     time-format variation).
     """
-    day_match = re.search(r"\b(\d{1,2})\b", date)
-    day = day_match.group(1) if day_match else None
+    # An ISO date's first two-digit number is the month. Check the full
+    # date against the generated window before matching the catalog day.
+    iso = re.search(r"\b\d{4}-\d{2}-\d{2}\b", date)
+    if iso:
+        try:
+            requested = datetime.fromisoformat(iso.group()).date()
+        except ValueError:
+            return None
+        if not 1 <= (requested - datetime.now().date()).days <= 7:
+            return None
+        day = str(requested.day)
+    else:
+        day_match = re.search(r"\b(\d{1,2})\b", date)
+        day = day_match.group(1) if day_match else None
     want_hour = _hour_24(time)
     # Require BOTH the day and the hour to parse. A one-sided match is ambiguous
     # (a day has several slots; an hour repeats across days) and would silently
