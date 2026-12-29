@@ -91,7 +91,13 @@ async def _handle_direct_message(
     msg_type: str = msg_data["type"]
 
     if msg_type == "text":
-        text: str = msg_data["text"]
+        # schedule_message puts a string under "text" and preserves the nested
+        # OutboundMessage payload for messages.text().
+        text: str = (
+            msg_data["text"]
+            if "text" in msg_data
+            else msg_data["payload"]["text"]["body"]
+        )
         await _send_text_with_retry(
             provider,
             memory_writer,

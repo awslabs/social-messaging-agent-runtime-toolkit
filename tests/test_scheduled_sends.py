@@ -17,7 +17,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, call, patch
 
 import boto3
 import pytest
@@ -30,11 +30,13 @@ from botocore.exceptions import (
 )
 from moto import mock_aws
 
+from socialagent import messages
 from socialagent.app import SocialAgentApp
 from socialagent.config import SocialAgentConfig
 from socialagent.handlers.notification import make_notification_handler
 from socialagent.handlers.scheduled import is_retryable
 from socialagent.handlers.scheduler_event import make_scheduler_handler
+from socialagent.scheduler import schedule_message
 from socialagent.state.table import SocialAgentState
 
 TABLE = "dev-bot-state"
@@ -313,6 +315,36 @@ def test_a_long_schedule_message_text_pauses_between_its_chunks(table, wire):
     }
     assert _deliver(handler, event)["body"] == "ok"
     assert wire == [("send", "A"), ("sleep", 1.5), ("send", "B")]
+
+
+@pytest.mark.parametrize("message", [LONG, messages.text(LONG)], ids=["str", "builder"])
+def test_schedule_message_delivers_both_text_formats(table, provider, message):
+    """Deliver both text formats using the SDK's actual EventBridge input."""
+    with patch("socialagent.scheduler.eventbridge.boto3.client") as client:
+        asyncio.run(
+            schedule_message(
+                "sid", PHONE, message, "scheduler", "role", delay_minutes=5
+            )
+        )
+    target = client.return_value.create_schedule.call_args.kwargs["Target"]
+    event = json.loads(target["Input"])
+    event["scheduled_time"] = NINE
+
+    writer = AsyncMock()
+    handler = make_scheduler_handler(provider, writer, {}, state=table)
+    throttled = _eum_error("ThrottledRequestException")
+    provider.send_text.side_effect = ["m1", throttled, "m2"]
+    with patch("socialagent.handlers.scheduled.asyncio.sleep", new=AsyncMock()):
+        assert _deliver(handler, event)["body"] == "ok"
+        assert _deliver(handler, event)["body"] == "duplicate"
+
+    # Only the throttled chunk is retried. Memory gets the whole text once.
+    assert provider.send_text.await_args_list == [
+        call(PHONE, "A" * 1600),
+        call(PHONE, "B" * 200),
+        call(PHONE, "B" * 200),
+    ]
+    writer.log_assistant_message.assert_awaited_once_with(PHONE, LONG)
 
 
 # ── A text message sent as send_message ───────────────────────────────────────
